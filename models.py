@@ -150,6 +150,90 @@ class TeacherAttendance(db.Model):
     __table_args__ = (db.UniqueConstraint('teacher_id', 'date', 'time_slot', name='_teacher_attendance_slot_uc'),)
 
 
+class TeacherWorkSchedule(db.Model):
+    """Lịch đi làm cố định của giáo viên: (giáo viên, thứ trong tuần, ca).
+
+    day_of_week dùng chung quy ước với Schedule của học sinh: 2 = Thứ Hai ... 7 = Thứ Bảy.
+    Mỗi dòng = giáo viên có lịch làm ca đó vào thứ đó. Không có dòng => không có lịch.
+    QUY ƯỚC TƯƠNG THÍCH: giáo viên CHƯA cấu hình dòng nào được coi là làm tất cả các ca
+    (giữ nguyên hành vi cũ cho dữ liệu đã có trước khi thêm tính năng này).
+    """
+    __tablename__ = 'teacher_work_schedule'
+    __bind_key__ = 'attendance'
+    id = db.Column(db.Integer, primary_key=True)
+    teacher_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    day_of_week = db.Column(db.Integer, nullable=False)
+    time_slot = db.Column(db.String(50), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, onupdate=datetime.utcnow)
+    update_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+
+    teacher = db.relationship('User', foreign_keys=[teacher_id], backref='work_schedules')
+
+    __table_args__ = (
+        db.UniqueConstraint('teacher_id', 'day_of_week', 'time_slot', name='_teacher_work_schedule_uc'),
+    )
+
+
+class HolidayDate(db.Model):
+    """Ngày nghỉ chung của trung tâm (lễ, Tết, nghỉ đột xuất...).
+
+    Ngày có trong bảng này được LOẠI khỏi cách tính chuyên cần: giáo viên không bị
+    tính nghỉ, và ngày đó cũng không được tính vào số ca theo lịch.
+    """
+    __tablename__ = 'holiday_date'
+    __bind_key__ = 'attendance'
+    id = db.Column(db.Integer, primary_key=True)
+    date = db.Column(db.Date, nullable=False, unique=True)
+    note = db.Column(db.String(200), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+
+
+class TeacherSalaryConfig(db.Model):
+    """Dữ liệu lương CỐ ĐỊNH của giáo viên, dùng lại cho mọi tháng (có thể sửa)."""
+    __tablename__ = 'teacher_salary_config'
+    __bind_key__ = 'attendance'
+    id = db.Column(db.Integer, primary_key=True)
+    teacher_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, unique=True)
+    base_salary = db.Column(db.Integer, default=0, nullable=False)        # Lương cứng
+    diligence_salary = db.Column(db.Integer, default=0, nullable=False)   # Lương chuyên cần
+    note = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    update_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+
+    teacher = db.relationship('User', foreign_keys=[teacher_id], backref='salary_config')
+
+
+class TeacherMonthlySalary(db.Model):
+    """Bảng lương của một giáo viên trong một tháng.
+
+    base_salary / diligence_salary được SAO CHÉP từ TeacherSalaryConfig ở lần lưu đầu
+    tiên của tháng đó, để sửa lương về sau không làm thay đổi bảng lương các tháng cũ.
+    absent_days_override: số ngày nghỉ do admin nhập tay; để trống = lấy từ điểm danh.
+    """
+    __tablename__ = 'teacher_monthly_salary'
+    __bind_key__ = 'attendance'
+    id = db.Column(db.Integer, primary_key=True)
+    teacher_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    month = db.Column(db.Integer, nullable=False)
+    year = db.Column(db.Integer, nullable=False)
+    working_days = db.Column(db.Integer, nullable=True)        # Số ngày làm việc trong tháng
+    absent_days_override = db.Column(db.Float, nullable=True)  # Số ngày nghỉ (sửa tay)
+    base_salary = db.Column(db.Integer, nullable=True)
+    diligence_salary = db.Column(db.Integer, nullable=True)
+    note = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, onupdate=datetime.utcnow)
+    update_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+
+    teacher = db.relationship('User', foreign_keys=[teacher_id], backref='monthly_salaries')
+
+    __table_args__ = (
+        db.UniqueConstraint('teacher_id', 'month', 'year', name='_teacher_monthly_salary_uc'),
+    )
+
+
 class TeacherStudentAssignment(db.Model):
     __tablename__ = 'teacher_student_assignment'
     __bind_key__ = 'attendance' # Or 'students', depending on where you want to store this. Let's use 'attendance' for now.

@@ -1,0 +1,711 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="salary-container mt-3">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <h4 class="mb-0 fw-bold"><i class="fas fa-money-bill-wave me-2"></i>Quản lý lương giáo viên</h4>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('teacher_attendance') }}" class="btn btn-outline-info btn-sm"><i class="fas fa-chalkboard-user me-1"></i>Điểm danh GV</a>
+            <a href="{{ url_for('dashboard') }}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-house me-1"></i>Về trang chủ</a>
+        </div>
+    </div>
+
+    <!-- Chọn tháng -->
+    <div class="card mb-4 shadow-sm">
+        <div class="card-body py-3">
+            <form method="GET" action="{{ url_for('salary_management') }}" class="d-flex align-items-end gap-2 flex-wrap">
+                <div>
+                    <label class="form-label mb-1 small fw-semibold">Tháng tính lương</label>
+                    <div class="d-flex gap-2">
+                        <select name="month" class="form-select form-select-sm" style="width: auto;">
+                            {% for m in months %}
+                            <option value="{{ m.value }}" {% if m.value == selected_month %}selected{% endif %}>{{ m.name }}</option>
+                            {% endfor %}
+                        </select>
+                        <select name="year" class="form-select form-select-sm" style="width: auto;">
+                            {% for y in years %}
+                            <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+                            {% endfor %}
+                        </select>
+                        <button type="submit" class="btn btn-primary btn-sm">Xem bảng lương</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <h5 class="fw-bold text-secondary mt-4 mb-2"><i class="fas fa-gear me-2"></i>Cài đặt dùng chung</h5>
+
+    <!-- A. Cài đặt lịch đi làm -->
+    <div class="card mb-4 shadow-sm">
+        <div class="card-header bg-info text-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h6 class="mb-0"><i class="fas fa-calendar-week me-2"></i>A. Cài đặt lịch đi làm của giáo viên</h6>
+            <button class="btn btn-light btn-sm" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#workScheduleBody" aria-expanded="false" aria-controls="workScheduleBody">
+                <i class="fas fa-chevron-down me-1"></i>Mở / đóng
+            </button>
+        </div>
+        <div class="collapse" id="workScheduleBody">
+            <div class="card-body">
+                <p class="text-muted small">
+                    Chọn từng ca mà giáo viên đi làm trong tuần. <strong>Không chọn ca nào của một thứ</strong>
+                    = hôm đó giáo viên không có lịch làm việc và sẽ không bị tính nghỉ.
+                    Giáo viên <em>chưa cấu hình lịch nào</em> được coi là đi làm tất cả các ca (giữ nguyên cách tính cũ).
+                </p>
+                {% if work_schedule_rows %}
+                <form method="POST" action="{{ url_for('save_work_schedule_route') }}">
+                    <input type="hidden" name="return_to" value="{{ current_url }}">
+                    <div class="table-responsive">
+                        <table class="table table-bordered align-middle mb-3">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="min-width: 160px;">Giáo viên</th>
+                                    {% for day in work_schedule_rows[0].days %}
+                                    <th class="text-center">{{ day.label }}</th>
+                                    {% endfor %}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in work_schedule_rows %}
+                                <tr>
+                                    <td class="fw-bold">
+                                        {{ row.name }}
+                                        {% if not row.configured %}
+                                        <div><span class="badge bg-secondary">chưa cấu hình — tính tất cả ca</span></div>
+                                        {% else %}
+                                        <div class="small text-muted">{{ row.total_slots }} ca / tuần</div>
+                                        {% endif %}
+                                    </td>
+                                    {% for day in row.days %}
+                                    <td>
+                                        {% for slot in day.slots %}
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="checkbox"
+                                                   name="{{ slot.field }}" value="{{ slot.key }}"
+                                                   id="{{ slot.field }}_{{ slot.key }}"
+                                                   {% if slot.checked %}checked{% endif %}
+                                                   {% if not can_edit_teacher_attendance %}disabled{% endif %}>
+                                            <label class="form-check-label small" for="{{ slot.field }}_{{ slot.key }}"
+                                                   title="{{ slot.full_label }}">{{ slot.label }}</label>
+                                        </div>
+                                        {% endfor %}
+                                    </td>
+                                    {% endfor %}
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% if can_edit_teacher_attendance %}
+                    <button type="submit" class="btn btn-info text-white">
+                        <i class="fas fa-floppy-disk me-2"></i>Lưu lịch đi làm
+                    </button>
+                    {% else %}
+                    <div class="alert alert-secondary py-2 small mb-0">
+                        <i class="fas fa-lock me-1"></i>Chỉ quản trị viên mới cài đặt được lịch đi làm.
+                    </div>
+                    {% endif %}
+                </form>
+                {% else %}
+                <p class="text-muted mb-0">Chưa có tài khoản giáo viên nào.</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- B. Cài đặt ngày nghỉ trong tháng -->
+    <div class="card mb-4 shadow-sm">
+        <div class="card-header bg-info text-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h6 class="mb-0"><i class="fas fa-umbrella-beach me-2"></i>B. Cài đặt ngày nghỉ tháng {{ selected_month }}/{{ selected_year }}</h6>
+            <button class="btn btn-light btn-sm" type="button" data-bs-toggle="collapse"
+                    data-bs-target="#holidayBody" aria-expanded="false" aria-controls="holidayBody">
+                <i class="fas fa-chevron-down me-1"></i>Mở / đóng
+            </button>
+        </div>
+        <div class="collapse{% if holiday_selected %} show{% endif %}" id="holidayBody">
+            <div class="card-body">
+                <p class="text-muted small">
+                    Tick các ngày nghỉ chung của trung tâm (lễ, Tết, nghỉ đột xuất...). Có thể chọn
+                    <strong>một hoặc nhiều ngày</strong>. Ngày đã tick sẽ <strong>không tính nghỉ</strong> cho bất kỳ
+                    giáo viên nào và cũng không tính vào số ca theo lịch.
+                </p>
+                <form method="POST" action="{{ url_for('save_holidays_route') }}">
+                    <input type="hidden" name="month" value="{{ selected_month }}">
+                    <input type="hidden" name="year" value="{{ selected_year }}">
+                    <input type="hidden" name="return_to" value="{{ current_url }}">
+
+                    <div class="table-responsive mb-3">
+                        <table class="table table-bordered text-center align-middle mb-0 holiday-calendar">
+                            <thead class="table-light">
+                                <tr>
+                                    {% for h in holiday_headers %}
+                                    <th class="small {% if h == 'CN' %}text-danger{% endif %}" style="width: 14.28%;">{{ h }}</th>
+                                    {% endfor %}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for week in holiday_weeks %}
+                                <tr>
+                                    {% for d in week %}
+                                    {% if d %}
+                                    <td class="p-1 {% if d.checked %}table-info{% endif %}">
+                                        <input class="btn-check js-holiday" type="checkbox" name="holiday_dates"
+                                               value="{{ d.value }}" id="holiday_{{ d.value }}"
+                                               {% if d.is_sunday %}data-sunday="1"{% endif %}
+                                               {% if d.checked %}checked{% endif %}>
+                                        <label class="btn btn-sm w-100 {% if d.checked %}btn-info text-white{% else %}btn-outline-secondary{% endif %} {% if d.is_sunday and not d.checked %}text-danger{% endif %}"
+                                               for="holiday_{{ d.value }}"
+                                               {% if d.note %}title="{{ d.note }}"{% endif %}>
+                                            {{ d.day }}
+                                        </label>
+                                    </td>
+                                    {% else %}
+                                    <td class="p-1 bg-light"></td>
+                                    {% endif %}
+                                    {% endfor %}
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+                        <div>
+                            <label for="holiday_reason" class="form-label mb-1 small fw-semibold">Lý do (cho các ngày mới chọn, không bắt buộc)</label>
+                            <input type="text" id="holiday_reason" name="holiday_reason" maxlength="200"
+                                   class="form-control form-control-sm" style="min-width: 260px;"
+                                   placeholder="VD: Nghỉ Tết Nguyên đán">
+                        </div>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" id="holidaySundayBtn">
+                            <i class="fas fa-calendar-day me-1"></i>Chọn tất cả Chủ nhật
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" id="holidayClearBtn">
+                            <i class="fas fa-eraser me-1"></i>Bỏ chọn tất cả
+                        </button>
+                    </div>
+
+                    {% if holiday_selected %}
+                    <div class="alert alert-info py-2 small">
+                        <strong>Đang có {{ holiday_selected | length }} ngày nghỉ trong tháng:</strong>
+                        {% for d in holiday_selected %}
+                        <span class="badge bg-white text-dark border">{{ d.label }}{% if d.note %} — {{ d.note }}{% endif %}</span>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div class="alert alert-light border py-2 small">Tháng này chưa đặt ngày nghỉ chung nào.</div>
+                    {% endif %}
+
+                    <button type="submit" class="btn btn-info text-white">
+                        <i class="fas fa-floppy-disk me-2"></i>Lưu ngày nghỉ tháng {{ selected_month }}/{{ selected_year }}
+                    </button>
+                    <div class="form-text">Lưu ý: nút này chỉ áp dụng cho tháng đang chọn ở trên.</div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <h5 class="fw-bold text-secondary mt-4 mb-2"><i class="fas fa-coins me-2"></i>Tính lương</h5>
+
+    <!-- 1. Dữ liệu lương cố định -->
+    <div class="card mb-4 shadow-sm">
+        <div class="card-header bg-primary text-white">
+            <h6 class="mb-0"><i class="fas fa-sliders me-2"></i>1. Dữ liệu lương cố định hàng tháng</h6>
+        </div>
+        <div class="card-body">
+            <p class="text-muted small">
+                Mức lương này dùng lại cho mọi tháng và có thể sửa bất cứ lúc nào. Khi một tháng được lưu lần đầu,
+                mức lương lúc đó được <strong>chốt lại cho tháng đó</strong> — sửa lương sau này không làm thay đổi bảng lương các tháng cũ.
+            </p>
+            {% if rows %}
+            <form method="POST" action="{{ url_for('save_salary_config_route') }}">
+                <input type="hidden" name="return_to" value="{{ current_url }}">
+                <div class="table-responsive">
+                    <table class="table table-bordered align-middle">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 50px;">#</th>
+                                <th>Giáo viên</th>
+                                <th style="min-width: 180px;">Lương cứng (VNĐ)</th>
+                                <th style="min-width: 180px;">Lương chuyên cần (VNĐ)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                            <tr>
+                                <td>{{ loop.index }}</td>
+                                <td class="fw-bold">{{ row.name }}</td>
+                                <td><input type="text" inputmode="numeric" class="js-money form-control form-control-sm text-end"
+                                           name="base_{{ row.id }}" value="{{ row.config_base | vnd }}" placeholder="0"></td>
+                                <td><input type="text" inputmode="numeric" class="js-money form-control form-control-sm text-end"
+                                           name="diligence_{{ row.id }}" value="{{ row.config_diligence | vnd }}" placeholder="0"></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <button type="submit" class="btn btn-primary"><i class="fas fa-floppy-disk me-2"></i>Lưu lương cố định</button>
+            </form>
+            {% else %}
+            <p class="text-muted mb-0">Chưa có tài khoản giáo viên nào.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- 2. Dữ liệu theo tháng -->
+    <div class="card mb-4 shadow-sm">
+        <div class="card-header bg-warning">
+            <h6 class="mb-0"><i class="fas fa-calendar-days me-2"></i>2. Dữ liệu tháng {{ selected_month }}/{{ selected_year }}</h6>
+        </div>
+        <div class="card-body">
+            <p class="text-muted small">
+                <strong>Số ngày nghỉ</strong> được lấy tự động từ phần điểm danh giáo viên (nghỉ 1 trong 2 ca của một ngày = 0,5 ngày)
+                và <strong>có thể sửa</strong>. Để trống ô số ngày nghỉ = dùng lại số tự động.
+            </p>
+            {% if rows %}
+            <form method="POST" action="{{ url_for('save_monthly_salary_route') }}">
+                <input type="hidden" name="month" value="{{ selected_month }}">
+                <input type="hidden" name="year" value="{{ selected_year }}">
+                <input type="hidden" name="return_to" value="{{ current_url }}">
+
+                <div class="d-flex align-items-end gap-2 flex-wrap mb-3">
+                    <div>
+                        <label for="fillWorkingDays" class="form-label mb-1 small fw-semibold">Điền nhanh số ngày làm việc cho tất cả</label>
+                        <input type="number" min="0" max="31" id="fillWorkingDays" class="form-control form-control-sm" style="width: 140px;" placeholder="VD: 26">
+                    </div>
+                    <button type="button" id="fillWorkingDaysBtn" class="btn btn-outline-secondary btn-sm">
+                        <i class="fas fa-wand-magic-sparkles me-1"></i>Áp dụng
+                    </button>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-bordered align-middle">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 50px;">#</th>
+                                <th>Giáo viên</th>
+                                <th style="min-width: 150px;">Số ngày làm việc trong tháng</th>
+                                <th style="min-width: 170px;">Số ngày nghỉ</th>
+                                <th style="min-width: 160px;">Ghi chú</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                            <tr>
+                                <td>{{ loop.index }}</td>
+                                <td class="fw-bold">{{ row.name }}</td>
+                                <td>
+                                    <input type="number" min="0" max="31" class="js-working-days form-control form-control-sm"
+                                           name="working_days_{{ row.id }}"
+                                           value="{{ row.working_days if row.working_days is not none else '' }}"
+                                           placeholder="Bắt buộc">
+                                </td>
+                                <td>
+                                    <input type="text" inputmode="decimal" class="form-control form-control-sm"
+                                           name="absent_days_{{ row.id }}"
+                                           value="{{ row.absent_days | daynum if row.is_absent_overridden else '' }}"
+                                           placeholder="Tự động: {{ row.auto_absent_days | daynum }}">
+                                    <div class="small text-muted mt-1">
+                                        Từ điểm danh: <strong>{{ row.auto_absent_days | daynum }}</strong> ngày
+                                        {% if row.is_absent_overridden %}<span class="badge bg-warning text-dark ms-1">đã sửa tay</span>{% endif %}
+                                    </div>
+                                </td>
+                                <td>
+                                    <input type="text" class="form-control form-control-sm"
+                                           name="note_{{ row.id }}" value="{{ row.note }}" placeholder="(không bắt buộc)">
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <button type="submit" class="btn btn-warning"><i class="fas fa-floppy-disk me-2"></i>Lưu dữ liệu tháng {{ selected_month }}/{{ selected_year }}</button>
+            </form>
+            {% else %}
+            <p class="text-muted mb-0">Chưa có tài khoản giáo viên nào.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- 3. Bảng lương -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-success text-white">
+            <h6 class="mb-0"><i class="fas fa-file-invoice-dollar me-2"></i>3. Bảng lương tháng {{ selected_month }}/{{ selected_year }}</h6>
+        </div>
+        <div class="card-body">
+            <div class="alert alert-light border py-2 small">
+                <i class="fas fa-calculator me-1 text-success"></i>
+                <strong>Lương trừ ngày nghỉ</strong> = Lương cứng × (Số ngày nghỉ ÷ Số ngày làm việc trong tháng).
+                <strong>Lương chuyên cần</strong> chỉ được nhận khi số ngày nghỉ = 0.
+                <strong>Thực nhận</strong> = Lương cứng + Lương chuyên cần − Lương trừ ngày nghỉ.
+            </div>
+            <div class="table-responsive">
+                <table class="table table-striped table-hover align-middle">
+                    <thead class="table-light">
+                        <tr>
+                            <th style="width: 50px;">#</th>
+                            <th>Giáo viên</th>
+                            <th class="text-center">Số ngày nghỉ</th>
+                            <th class="text-center">Số ngày làm việc trong tháng</th>
+                            <th class="text-end">Lương cứng</th>
+                            <th class="text-end">Lương chuyên cần</th>
+                            <th class="text-end">Lương trừ ngày nghỉ</th>
+                            <th class="text-end">Thực nhận</th>
+                            <th class="text-center" style="width: 110px;">Chi tiết</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in rows %}
+                        <tr>
+                            <td>{{ loop.index }}</td>
+                            <td class="fw-bold">
+                                {{ row.name }}
+                                {% if row.is_locked %}
+                                <form method="POST" action="{{ url_for('relock_monthly_salary_route', teacher_id=row.id) }}" class="d-inline">
+                                    <input type="hidden" name="month" value="{{ selected_month }}">
+                                    <input type="hidden" name="year" value="{{ selected_year }}">
+                                    <input type="hidden" name="return_to" value="{{ current_url }}">
+                                    <button type="submit" class="btn btn-link btn-sm p-0 ms-1 text-decoration-none"
+                                            title="Áp dụng lại mức lương cố định mới nhất cho tháng này">
+                                        <i class="fas fa-rotate"></i>
+                                    </button>
+                                </form>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                <span class="badge {% if row.absent_days > 0 %}bg-danger{% else %}bg-success{% endif %} rounded-pill fs-6">
+                                    {{ row.absent_days | daynum }}
+                                </span>
+                                {% if row.is_absent_overridden %}<div class="small text-muted">sửa tay</div>{% endif %}
+                            </td>
+                            <td class="text-center">
+                                {% if row.working_days %}{{ row.working_days }}{% else %}<span class="text-danger small">chưa nhập</span>{% endif %}
+                            </td>
+                            <td class="text-end">{{ row.base_salary | vnd }}</td>
+                            <td class="text-end">
+                                {% if row.computable %}
+                                    {% if row.diligence_paid %}
+                                        <span class="text-success fw-semibold">{{ row.diligence_paid | vnd }}</span>
+                                    {% else %}
+                                        <span class="text-muted text-decoration-line-through">{{ row.diligence_salary | vnd }}</span>
+                                        <div class="small text-muted">không đủ điều kiện</div>
+                                    {% endif %}
+                                {% else %}—{% endif %}
+                            </td>
+                            <td class="text-end text-danger">{% if row.computable %}{% if row.deduction %}-{{ row.deduction | vnd }}{% else %}0{% endif %}{% else %}—{% endif %}</td>
+                            <td class="text-end fw-bold">
+                                {% if row.computable %}
+                                    <span class="text-success">{{ row.net_salary | vnd }}</span>
+                                {% else %}
+                                    <span class="text-muted small">Nhập số ngày làm việc</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                <button type="button" class="btn btn-outline-primary btn-sm js-detail-btn"
+                                        data-teacher-id="{{ row.id }}">
+                                    <i class="fas fa-file-lines me-1"></i>Chi tiết
+                                </button>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="9" class="text-center text-muted py-4">Chưa có dữ liệu.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if rows %}
+                    <tfoot class="table-light fw-bold">
+                        <tr>
+                            <td colspan="4" class="text-end">Tổng cộng</td>
+                            <td class="text-end">{{ totals.base | vnd }}</td>
+                            <td class="text-end">{{ totals.diligence | vnd }}</td>
+                            <td class="text-end text-danger">{% if totals.deduction %}-{{ totals.deduction | vnd }}{% else %}0{% endif %}</td>
+                            <td class="text-end text-success">{{ totals.net | vnd }}</td>
+                            <td></td>
+                        </tr>
+                    </tfoot>
+                    {% endif %}
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Phiếu lương chi tiết của từng giáo viên -->
+<div class="modal fade" id="salaryDetailModal" tabindex="-1" aria-labelledby="salaryDetailTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title" id="salaryDetailTitle"><i class="fas fa-file-invoice-dollar me-2"></i>Phiếu lương</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body">
+                <div id="salaryDetailBody"></div>
+            </div>
+            <div class="modal-footer justify-content-between flex-wrap gap-2">
+                <span id="salaryCopyStatus" class="small text-success"></span>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-outline-secondary" id="salaryPrintBtn">
+                        <i class="fas fa-print me-1"></i>In phiếu
+                    </button>
+                    <button type="button" class="btn btn-primary" id="salaryCopyBtn">
+                        <i class="fas fa-copy me-1"></i>Sao chép để gửi
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script id="salaryRowsData" type="application/json">{{ rows | tojson }}</script>
+<script>
+var SALARY_ROWS = JSON.parse(document.getElementById('salaryRowsData').textContent);
+var SALARY_MONTH = {{ selected_month }};
+var SALARY_YEAR = {{ selected_year }};
+
+/* Chèn tên / ghi chú vào HTML qua innerHTML -> phải escape để không vỡ trang */
+function esc(value) {
+    if (value === null || value === undefined) { return ''; }
+    return String(value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function vnd(value) {
+    if (value === null || value === undefined || value === '') { return '—'; }
+    return Math.round(Number(value)).toLocaleString('vi-VN') + ' đ';
+}
+
+function dayNum(value) {
+    if (value === null || value === undefined || value === '') { return '—'; }
+    var n = Number(value);
+    return (Number.isInteger(n) ? String(n) : String(n).replace('.', ',')).toString();
+}
+
+/* Nội dung phiếu lương dạng chữ thuần, để copy gửi cho giáo viên */
+function buildPayslipText(row) {
+    var lines = [];
+    lines.push('PHIẾU LƯƠNG THÁNG ' + SALARY_MONTH + '/' + SALARY_YEAR);
+    lines.push('Giáo viên: ' + row.name);
+    lines.push('--------------------------------------');
+    lines.push('Số ngày làm việc trong tháng: ' + (row.working_days ? row.working_days : 'chưa nhập'));
+    lines.push('Số ngày nghỉ: ' + dayNum(row.absent_days) + (row.is_absent_overridden ? ' (nhập tay)' : ''));
+    if (row.absent_detail && row.absent_detail.length) {
+        lines.push('Chi tiết ngày nghỉ' +
+            (row.is_absent_overridden ? ' (theo điểm danh: ' + dayNum(row.auto_absent_days) + ' ngày)' : '') +
+            ': ' + row.absent_detail.map(function (d) {
+                return d.date_text + ' (' + d.text + ')';
+            }).join('; '));
+    }
+    if (row.late_count) {
+        lines.push('Số ngày đi muộn: ' + row.late_count + (row.late_days_text ? ' (' + row.late_days_text + ')' : ''));
+    }
+    lines.push('--------------------------------------');
+    lines.push('Lương cứng: ' + vnd(row.base_salary));
+    if (row.computable) {
+        lines.push('Lương chuyên cần: ' + vnd(row.diligence_paid) +
+            (row.diligence_paid ? '' : ' (không được nhận do có ngày nghỉ, mức ' + vnd(row.diligence_salary) + ')'));
+        lines.push('Lương trừ ngày nghỉ: ' + (row.deduction ? '-' + vnd(row.deduction) : '0 đ'));
+        if (row.deduction && row.working_days) {
+            lines.push('   = ' + vnd(row.base_salary) + ' x ' + dayNum(row.absent_days) + ' / ' + row.working_days);
+        }
+        lines.push('--------------------------------------');
+        lines.push('THỰC NHẬN: ' + vnd(row.net_salary));
+    } else {
+        lines.push('(Chưa tính được: thiếu số ngày làm việc trong tháng)');
+    }
+    if (row.note) { lines.push('Ghi chú: ' + row.note); }
+    return lines.join('\n');
+}
+
+function buildPayslipHtml(row) {
+    var parts = [];
+    parts.push('<div class="text-center mb-3">');
+    parts.push('<h5 class="fw-bold mb-1 text-uppercase">Phiếu lương tháng ' + SALARY_MONTH + '/' + SALARY_YEAR + '</h5>');
+    parts.push('<div class="fs-5 fw-semibold">' + esc(row.name) + '</div>');
+    parts.push('</div>');
+
+    parts.push('<table class="table table-bordered align-middle mb-3">');
+    parts.push('<tbody>');
+    parts.push('<tr><th class="table-light" style="width:55%">Số ngày làm việc trong tháng</th><td class="text-end">' +
+        (row.working_days ? row.working_days + ' ngày' : '<span class="text-danger">chưa nhập</span>') + '</td></tr>');
+    parts.push('<tr><th class="table-light">Số ngày nghỉ</th><td class="text-end">' + dayNum(row.absent_days) + ' ngày' +
+        (row.is_absent_overridden ? ' <span class="badge bg-warning text-dark">nhập tay</span>' : '') + '</td></tr>');
+    parts.push('<tr><th class="table-light">Lương cứng</th><td class="text-end">' + vnd(row.base_salary) + '</td></tr>');
+
+    if (row.computable) {
+        parts.push('<tr><th class="table-light">Lương chuyên cần</th><td class="text-end">' +
+            (row.diligence_paid
+                ? '<span class="text-success fw-semibold">' + vnd(row.diligence_paid) + '</span>'
+                : '<span class="text-muted">0 đ — không được nhận do có ngày nghỉ (mức ' + vnd(row.diligence_salary) + ')</span>') +
+            '</td></tr>');
+        parts.push('<tr><th class="table-light">Lương trừ ngày nghỉ' +
+            (row.deduction ? '<div class="small fw-normal text-muted">' + vnd(row.base_salary) + ' × ' +
+                dayNum(row.absent_days) + ' ÷ ' + (row.working_days || '—') + '</div>' : '') +
+            '</th><td class="text-end ' + (row.deduction ? 'text-danger">-' + vnd(row.deduction) : '">0 đ') +
+            '</td></tr>');
+        parts.push('<tr class="table-success"><th>THỰC NHẬN</th><td class="text-end fw-bold fs-5">' + vnd(row.net_salary) + '</td></tr>');
+    } else {
+        parts.push('<tr><td colspan="2" class="text-danger">Chưa tính được: cần nhập số ngày làm việc trong tháng.</td></tr>');
+    }
+    parts.push('</tbody></table>');
+
+    if (row.absent_detail && row.absent_detail.length) {
+        parts.push('<h6 class="fw-bold">Chi tiết ngày nghỉ (theo điểm danh)</h6><ul class="mb-3">');
+        row.absent_detail.forEach(function (d) {
+            parts.push('<li>' + esc(d.date_text) + ' — ' + esc(d.text) + '</li>');
+        });
+        parts.push('</ul>');
+    } else {
+        parts.push('<p class="text-success mb-3"><i class="fas fa-circle-check me-1"></i>Không có ngày nghỉ nào trong tháng.</p>');
+    }
+
+    if (row.late_count) {
+        parts.push('<p class="mb-3"><strong>Số ngày đi muộn:</strong> ' + esc(row.late_count) +
+            (row.late_days_text ? ' (' + esc(row.late_days_text) + ')' : '') + '</p>');
+    }
+    if (row.is_absent_overridden) {
+        parts.push('<p class="small text-muted mb-2">Số ngày nghỉ của tháng này do quản trị viên nhập tay ' +
+            '(điểm danh ghi nhận ' + dayNum(row.auto_absent_days) + ' ngày).</p>');
+    }
+    if (row.note) {
+        parts.push('<p class="mb-0"><strong>Ghi chú:</strong> ' + esc(row.note) + '</p>');
+    }
+    return parts.join('');
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    var modalEl = document.getElementById('salaryDetailModal');
+    if (modalEl) {
+        var modal = new bootstrap.Modal(modalEl);
+        var currentRow = null;
+
+        document.querySelectorAll('.js-detail-btn').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var id = Number(btn.getAttribute('data-teacher-id'));
+                currentRow = SALARY_ROWS.filter(function (r) { return r.id === id; })[0];
+                if (!currentRow) { return; }
+                document.getElementById('salaryDetailTitle').innerHTML =
+                    '<i class="fas fa-file-invoice-dollar me-2"></i>Lương tháng ' +
+                    SALARY_MONTH + '/' + SALARY_YEAR + ' — ' + esc(currentRow.name);
+                document.getElementById('salaryDetailBody').innerHTML = buildPayslipHtml(currentRow);
+                document.getElementById('salaryCopyStatus').textContent = '';
+                modal.show();
+            });
+        });
+
+        document.getElementById('salaryCopyBtn').addEventListener('click', function () {
+            if (!currentRow) { return; }
+            var text = buildPayslipText(currentRow);
+            var status = document.getElementById('salaryCopyStatus');
+            var done = function () { status.textContent = 'Đã sao chép, dán vào tin nhắn để gửi giáo viên.'; };
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+            } else {
+                fallbackCopy(text, done);
+            }
+        });
+
+        function fallbackCopy(text, done) {
+            var area = document.createElement('textarea');
+            area.value = text;
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.select();
+            try { document.execCommand('copy'); done(); }
+            catch (e) { document.getElementById('salaryCopyStatus').textContent = 'Không sao chép được, hãy bôi đen nội dung phía trên.'; }
+            document.body.removeChild(area);
+        }
+
+        document.getElementById('salaryPrintBtn').addEventListener('click', function () {
+            if (!currentRow) { return; }
+            var win = window.open('', '_blank', 'width=800,height=900');
+            if (!win) { return; }
+            win.document.write(
+                '<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8">' +
+                '<title>Lương tháng ' + SALARY_MONTH + '/' + SALARY_YEAR + ' - ' + esc(currentRow.name) + '</title>' +
+                '<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">' +
+                '</head><body class="p-4">' + buildPayslipHtml(currentRow) + '</body></html>'
+            );
+            win.document.close();
+            win.focus();
+            // Chờ CSS của Bootstrap tải xong rồi mới in, nếu không phiếu sẽ mất định dạng
+            win.onload = function () { win.print(); };
+        });
+    }
+
+    /* Ô nhập tiền: tự chèn dấu chấm phân cách hàng nghìn khi gõ.
+       Server đã lọc bỏ ký tự không phải số nên gửi lên dạng "2.000.000" vẫn đúng. */
+    function groupDigits(digits) {
+        return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    }
+
+    function formatMoneyInput(input) {
+        var before = input.value.slice(0, input.selectionStart || 0);
+        var digitsBefore = (before.match(/\d/g) || []).length;
+        var digits = (input.value.match(/\d/g) || []).join('').replace(/^0+(?=\d)/, '');
+        input.value = digits ? groupDigits(digits) : '';
+        // Đưa con trỏ về đúng vị trí sau khi chèn thêm dấu chấm
+        var seen = 0, pos = input.value.length;
+        for (var i = 0; i < input.value.length; i++) {
+            if (/\d/.test(input.value[i])) { seen++; }
+            if (seen === digitsBefore) { pos = i + 1; break; }
+        }
+        if (digitsBefore === 0) { pos = 0; }
+        try { input.setSelectionRange(pos, pos); } catch (e) { /* bỏ qua */ }
+    }
+
+    document.querySelectorAll('.js-money').forEach(function (input) {
+        if (input.value) { 
+            var digits = (input.value.match(/\d/g) || []).join('').replace(/^0+(?=\d)/, '');
+            input.value = digits ? groupDigits(digits) : '';
+        }
+        input.addEventListener('input', function () { formatMoneyInput(input); });
+        input.addEventListener('blur', function () {
+            if (!input.value.trim()) { input.value = '0'; }
+        });
+    });
+
+    /* Đổi màu ô lịch ngay khi tick, không cần tải lại trang */
+    function syncHolidayCell(input) {
+        var label = document.querySelector('label[for="' + input.id + '"]');
+        var cell = input.closest('td');
+        if (!label) { return; }
+        label.classList.toggle('btn-info', input.checked);
+        label.classList.toggle('text-white', input.checked);
+        label.classList.toggle('btn-outline-secondary', !input.checked);
+        if (cell) { cell.classList.toggle('table-info', input.checked); }
+    }
+    document.querySelectorAll('.js-holiday').forEach(function (input) {
+        input.addEventListener('change', function () { syncHolidayCell(input); });
+    });
+
+    var sundayBtn = document.getElementById('holidaySundayBtn');
+    if (sundayBtn) {
+        sundayBtn.addEventListener('click', function () {
+            document.querySelectorAll('.js-holiday[data-sunday="1"]').forEach(function (input) {
+                input.checked = true;
+                syncHolidayCell(input);
+            });
+        });
+    }
+    var clearBtn = document.getElementById('holidayClearBtn');
+    if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+            document.querySelectorAll('.js-holiday').forEach(function (input) {
+                input.checked = false;
+                syncHolidayCell(input);
+            });
+        });
+    }
+
+    var btn = document.getElementById('fillWorkingDaysBtn');
+    if (!btn) { return; }
+    btn.addEventListener('click', function () {
+        var value = document.getElementById('fillWorkingDays').value;
+        if (value === '') { return; }
+        document.querySelectorAll('.js-working-days').forEach(function (input) {
+            input.value = value;
+        });
+    });
+});
+</script>
+{% endblock %}

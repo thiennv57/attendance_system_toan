@@ -48,6 +48,9 @@
                     <li class="nav-item">
                         <a class="app-nav__link app-nav__link--gold" href="{{ url_for('tuition_management') }}"><i class="fas fa-wallet"></i><span>Học phí</span></a>
                     </li>
+                    <li class="nav-item">
+                        <a class="app-nav__link app-nav__link--teal" href="{{ url_for('salary_management') }}"><i class="fas fa-money-bill-wave"></i><span>Lương</span></a>
+                    </li>
                     {% endif %}
                     {% if current_user.role in ['admin', 'giaovien'] %}
                     <li class="nav-item dropdown app-nav__dropdown">

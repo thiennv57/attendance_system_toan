@@ -4,7 +4,14 @@
 <div class="teacher-attendance-container mt-3">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <h4 class="mb-0 fw-bold"><i class="fas fa-chalkboard-user me-2"></i>Điểm danh giáo viên</h4>
-        <a href="{{ url_for('dashboard') }}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-house me-1"></i>Về trang chủ</a>
+        <div class="d-flex gap-2">
+            {% if can_edit_teacher_attendance %}
+            <a href="{{ url_for('salary_management') }}" class="btn btn-outline-primary btn-sm">
+                <i class="fas fa-gear me-1"></i>Cài đặt lịch đi làm &amp; ngày nghỉ
+            </a>
+            {% endif %}
+            <a href="{{ url_for('dashboard') }}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-house me-1"></i>Về trang chủ</a>
+        </div>
     </div>
 
     <!-- Điểm danh theo ngày -->
@@ -28,6 +35,14 @@
                 </noscript>
             </form>
 
+            {% if selected_holiday %}
+            <div class="alert alert-info py-2">
+                <i class="fas fa-umbrella-beach me-1"></i>
+                Ngày này đã được đặt là <strong>ngày nghỉ chung</strong>{% if selected_holiday.note %} ({{ selected_holiday.note }}){% endif %}.
+                Giáo viên sẽ <strong>không bị tính nghỉ</strong> trong ngày này.
+            </div>
+            {% endif %}
+
             {% if has_teacher_accounts %}
             <form method="POST" action="{{ url_for('save_teacher_attendance_route') }}">
                 <input type="hidden" name="date" value="{{ selected_date }}">
@@ -38,7 +53,29 @@
                         <tbody>
                             {% for group in teacher_groups %}
                             <tr>
-                                <td colspan="2" class="bg-light fw-bold small text-uppercase">{{ group.label }}</td>
+                                <td colspan="2" class="bg-light">
+                                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                        <span class="fw-bold small text-uppercase">{{ group.label }}</span>
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" name="active_slots"
+                                                   value="{{ group.key }}" id="active_{{ group.key }}"
+                                                   {% if group.is_active %}checked{% endif %}
+                                                   {% if not can_edit_teacher_attendance %}disabled{% endif %}>
+                                            <label class="form-check-label small" for="active_{{ group.key }}">
+                                                Ca này có diễn ra
+                                            </label>
+                                        </div>
+                                    </div>
+                                    {% if group.scheduled_names %}
+                                    <div class="small text-muted mt-1">
+                                        <i class="fas fa-calendar-day me-1"></i>Theo lịch: {{ group.scheduled_names | join(', ') }}
+                                    </div>
+                                    {% else %}
+                                    <div class="small text-muted mt-1">
+                                        <i class="fas fa-calendar-xmark me-1"></i>Không có giáo viên nào theo lịch ca này.
+                                    </div>
+                                    {% endif %}
+                                </td>
                             </tr>
                             <tr>
                                 <th class="table-success text-nowrap align-middle" style="width: 220px;">
@@ -47,12 +84,22 @@
                                 <td>
                                     <div class="d-flex flex-wrap gap-3">
                                         {% for t in group.teachers %}
-                                        <div class="form-check">
-                                            <input class="form-check-input" type="checkbox" name="present_{{ group.key }}"
+                                        <div class="form-check {% if t.is_disabled %}opacity-50{% endif %}"
+                                             {% if t.is_disabled %}title="Giáo viên không có lịch làm ca này"{% endif %}>
+                                            <input class="form-check-input js-present" type="checkbox" name="present_{{ group.key }}"
                                                    value="{{ t.id }}" id="{{ group.key }}_present_{{ t.id }}"
                                                    {% if t.is_present %}checked{% endif %}
-                                                   {% if not can_edit_teacher_attendance %}disabled{% endif %}>
-                                            <label class="form-check-label" for="{{ group.key }}_present_{{ t.id }}">{{ t.name }}</label>
+                                                   {% if t.is_disabled %}data-off-schedule="1"{% endif %}
+                                                   {% if not can_edit_teacher_attendance or t.is_disabled %}disabled{% endif %}>
+                                            <label class="form-check-label {% if t.is_disabled %}text-muted{% endif %}"
+                                                   for="{{ group.key }}_present_{{ t.id }}">
+                                                {{ t.name }}
+                                                {% if t.is_disabled %}
+                                                <span class="badge bg-light text-muted border ms-1 js-offsched-badge">không có ca</span>
+                                                {% elif not t.is_scheduled %}
+                                                <span class="badge bg-warning text-dark ms-1" title="Đang được ghi nhận có mặt dù không có lịch — ca dạy thay">dạy thay</span>
+                                                {% endif %}
+                                            </label>
                                         </div>
                                         {% endfor %}
                                     </div>
@@ -69,12 +116,18 @@
                                 <td>
                                     <div class="d-flex flex-wrap gap-3">
                                         {% for t in teacher_late_row %}
-                                        <div class="form-check">
-                                            <input class="form-check-input" type="checkbox" name="late_teacher_ids"
+                                        <div class="form-check {% if t.is_disabled %}opacity-50{% endif %}"
+                                             {% if t.is_disabled %}title="Giáo viên không có lịch làm việc hôm nay"{% endif %}>
+                                            <input class="form-check-input js-present" type="checkbox" name="late_teacher_ids"
                                                    value="{{ t.id }}" id="late_{{ t.id }}"
                                                    {% if t.is_late %}checked{% endif %}
-                                                   {% if not can_edit_teacher_attendance %}disabled{% endif %}>
-                                            <label class="form-check-label" for="late_{{ t.id }}">{{ t.name }}</label>
+                                                   {% if t.is_disabled %}data-off-schedule="1"{% endif %}
+                                                   {% if not can_edit_teacher_attendance or t.is_disabled %}disabled{% endif %}>
+                                            <label class="form-check-label {% if t.is_disabled %}text-muted{% endif %}"
+                                                   for="late_{{ t.id }}">
+                                                {{ t.name }}
+                                                {% if t.is_disabled %}<span class="badge bg-light text-muted border ms-1 js-offsched-badge">không có ca</span>{% endif %}
+                                            </label>
                                         </div>
                                         {% endfor %}
                                     </div>
@@ -83,6 +136,22 @@
                         </tbody>
                     </table>
                 </div>
+                <div class="alert alert-light border py-2 small mt-3">
+                    <i class="fas fa-circle-info me-1 text-primary"></i>
+                    Bỏ tick <strong>"Ca này có diễn ra"</strong> nếu hôm đó không có ca — bản ghi của ca sẽ bị xoá và
+                    không ai bị tính nghỉ. Ca có diễn ra mà giáo viên <strong>có lịch</strong> nhưng không được tick
+                    có mặt sẽ được tính là <strong>nghỉ</strong>.
+                    Giáo viên bị làm mờ và khoá là <strong>không có lịch làm ca đó</strong>
+                    (sửa ở <a href="{{ url_for('salary_management') }}">Cài đặt lịch đi làm</a>).
+                </div>
+                {% if can_edit_teacher_attendance %}
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="allowOffSchedule">
+                    <label class="form-check-label small" for="allowOffSchedule">
+                        Cho phép điểm danh giáo viên <strong>ngoài lịch</strong> (ghi ca dạy thay)
+                    </label>
+                </div>
+                {% endif %}
                 {% if can_edit_teacher_attendance %}
                 <button type="submit" class="btn btn-primary">
                     <i class="fas fa-floppy-disk me-2"></i>Lưu thông tin
@@ -124,12 +193,22 @@
                 tổng số ca đã điểm danh: <strong>{{ total_marked_slots }}</strong>
                 ({{ total_marked_days }} ngày)
             </p>
+            {% if month_holidays %}
+            <p class="small mb-3">
+                <i class="fas fa-umbrella-beach me-1 text-info"></i>
+                <strong>Ngày nghỉ chung trong tháng</strong> (không tính nghỉ cho giáo viên):
+                {% for h in month_holidays %}
+                <span class="badge bg-info text-dark">{{ h.date_text }}{% if h.note %} — {{ h.note }}{% endif %}</span>
+                {% endfor %}
+            </p>
+            {% endif %}
             <div class="table-responsive">
                 <table class="table table-striped table-hover align-middle">
                     <thead class="table-light">
                         <tr>
                             <th style="width: 50px;">#</th>
                             <th>Tên giáo viên</th>
+                            <th class="text-center">Số ca theo lịch</th>
                             <th class="text-center">Số ca đi làm</th>
                             <th class="text-center">Số ngày đi muộn</th>
                             <th class="text-center">Số ca nghỉ</th>
@@ -141,7 +220,13 @@
                         {% for row in stats %}
                         <tr>
                             <td>{{ loop.index }}</td>
-                            <td class="fw-bold">{{ row.name }}</td>
+                            <td class="fw-bold">
+                                {{ row.name }}
+                                {% if not row.has_custom_schedule %}
+                                <div><span class="badge bg-light text-muted border">chưa cấu hình lịch</span></div>
+                                {% endif %}
+                            </td>
+                            <td class="text-center"><span class="badge bg-info text-dark rounded-pill fs-6">{{ row.scheduled_count }}</span></td>
                             <td class="text-center"><span class="badge bg-success rounded-pill fs-6">{{ row.present_count }}</span></td>
                             <td class="text-center">
                                 <span class="badge bg-warning text-dark rounded-pill fs-6">{{ row.late_count }}</span>
@@ -149,7 +234,10 @@
                                 <div class="small text-muted mt-1">{{ row.late_days | map(attribute='date_text') | join(', ') }}</div>
                                 {% endif %}
                             </td>
-                            <td class="text-center"><span class="badge bg-danger rounded-pill fs-6">{{ row.absent_count }}</span></td>
+                            <td class="text-center">
+                                <span class="badge bg-danger rounded-pill fs-6">{{ row.absent_count }}</span>
+                                <div class="small text-muted mt-1">≈ {{ row.absent_day_count | daynum }} ngày</div>
+                            </td>
                             <td class="text-center"><span class="badge bg-secondary rounded-pill fs-6">{{ row.full_day_off_count }}</span></td>
                             <td>
                                 {% if row.absent_days %}
@@ -166,7 +254,7 @@
                             </td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="7" class="text-center text-muted py-4">Chưa có dữ liệu.</td></tr>
+                        <tr><td colspan="8" class="text-center text-muted py-4">Chưa có dữ liệu.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
@@ -174,4 +262,24 @@
         </div>
     </div>
 </div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var toggle = document.getElementById('allowOffSchedule');
+    if (!toggle) { return; }
+    toggle.addEventListener('change', function () {
+        document.querySelectorAll('.js-present[data-off-schedule="1"]').forEach(function (input) {
+            input.disabled = !toggle.checked;
+            var wrap = input.closest('.form-check');
+            if (wrap) { wrap.classList.toggle('opacity-50', !toggle.checked); }
+            var label = document.querySelector('label[for="' + input.id + '"]');
+            if (label) {
+                label.classList.toggle('text-muted', !toggle.checked);
+                var badge = label.querySelector('.js-offsched-badge');
+                if (badge) { badge.classList.toggle('d-none', toggle.checked); }
+            }
+            if (!toggle.checked) { input.checked = false; }
+        });
+    });
+});
+</script>
 {% endblock %}

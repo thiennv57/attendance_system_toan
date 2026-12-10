@@ -26,7 +26,9 @@ import io
 import csv
 from urllib.parse import urlsplit
 
-from models import db, User, Student, Schedule, Attendance, Tuition, TeacherStudentAssignment, TestExam, TestScore, TeacherAttendance
+from models import (db, User, Student, Schedule, Attendance, Tuition, TeacherStudentAssignment,
+                    TestExam, TestScore, TeacherAttendance, TeacherWorkSchedule,
+                    TeacherSalaryConfig, TeacherMonthlySalary, HolidayDate)
 from utils import import_excel_data, get_students_for_slot, remove_diacritics
 
 TIME_SLOT_1 = 'Ca 1: 18h -19h30'
@@ -380,6 +382,194 @@ def get_teacher_attendance_slots(target_date):
     return [(key, label) for key, label in TEACHER_ATTENDANCE_SLOTS if label in allowed]
 
 
+# --- Ngày nghỉ chung của trung tâm ----------------------------------------
+def get_holiday_map(start_date=None, end_date=None):
+    """Map date -> HolidayDate trong khoảng ngày (None = lấy tất cả)."""
+    query = HolidayDate.query
+    if start_date is not None:
+        query = query.filter(HolidayDate.date >= start_date)
+    if end_date is not None:
+        query = query.filter(HolidayDate.date <= end_date)
+    return {row.date: row for row in query.all()}
+
+
+def get_holiday_dates(start_date=None, end_date=None):
+    """Tập hợp các ngày nghỉ chung trong khoảng ngày."""
+    return set(get_holiday_map(start_date, end_date))
+
+
+def is_holiday(target_date):
+    return HolidayDate.query.filter(HolidayDate.date == target_date).first() is not None
+
+
+HOLIDAY_WEEKDAY_HEADERS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
+
+
+def build_holiday_month_grid(month, year):
+    """Lưới chọn ngày nghỉ dạng lịch: mỗi tuần một hàng, cột T2..CN.
+
+    Trả về (weeks, selected):
+      - weeks   : danh sách tuần, mỗi tuần đúng 7 ô; ô None = ngày không thuộc tháng
+      - selected: các ngày đang được đặt là ngày nghỉ, theo thứ tự tăng dần
+    """
+    last_day = calendar.monthrange(year, month)[1]
+    holidays = get_holiday_map(date(year, month, 1), date(year, month, last_day))
+    weekday_text = {1: 'T2', 2: 'T3', 3: 'T4', 4: 'T5', 5: 'T6', 6: 'T7', 7: 'CN'}
+
+    weeks = []
+    selected = []
+    # monthcalendar: mỗi tuần 7 phần tử, 0 = ngày không thuộc tháng này
+    for week in calendar.monthcalendar(year, month):
+        row = []
+        for day_num in week:
+            if day_num == 0:
+                row.append(None)
+                continue
+            current = date(year, month, day_num)
+            record = holidays.get(current)
+            cell = {
+                'value': current.strftime('%Y-%m-%d'),
+                'day': day_num,
+                'label': f"{weekday_text[current.isoweekday()]} {day_num:02d}",
+                'weekday': weekday_text[current.isoweekday()],
+                'is_sunday': current.isoweekday() == 7,
+                'checked': record is not None,
+                'note': (record.note if record else '') or '',
+            }
+            row.append(cell)
+            if cell['checked']:
+                selected.append(cell)
+        weeks.append(row)
+    selected.sort(key=lambda c: c['day'])
+    return weeks, selected
+
+
+def save_holiday_dates(month, year, selected_dates, reason, actor_id):
+    """Lưu ngày nghỉ của MỘT tháng (chỉ thêm/xoá trong phạm vi tháng đó)."""
+    last_day = calendar.monthrange(year, month)[1]
+    start, end = date(year, month, 1), date(year, month, last_day)
+    existing = get_holiday_map(start, end)
+
+    wanted = {d for d in selected_dates if start <= d <= end}
+    changed = 0
+    for day in wanted - set(existing):
+        db.session.add(HolidayDate(date=day, note=reason or None, created_by=actor_id))
+        changed += 1
+    for day in set(existing) - wanted:
+        db.session.delete(existing[day])
+        changed += 1
+    # Lý do CHỈ áp dụng cho ngày mới thêm; ngày đã có giữ nguyên lý do cũ
+    # (muốn sửa lý do: bỏ tick ngày đó, lưu, rồi tick lại kèm lý do mới).
+
+    db.session.commit()
+    return changed
+
+
+# --- Lịch đi làm cố định của giáo viên -------------------------------------
+# Schedule.day_of_week: 2 = Thứ Hai ... 7 = Thứ Bảy (dùng chung với lịch học sinh)
+WORK_SCHEDULE_DAYS = [2, 3, 4, 5, 6, 7]
+WEEKDAY_LABELS = {2: 'Thứ 2', 3: 'Thứ 3', 4: 'Thứ 4', 5: 'Thứ 5', 6: 'Thứ 6', 7: 'Thứ 7'}
+
+
+def get_teacher_schedule_map(teacher_ids=None):
+    """Map teacher_id -> {day_of_week: set(time_slot)} từ bảng lịch đi làm."""
+    query = TeacherWorkSchedule.query
+    if teacher_ids is not None:
+        if not teacher_ids:
+            return {}
+        query = query.filter(TeacherWorkSchedule.teacher_id.in_(list(teacher_ids)))
+    schedule_map = {}
+    for row in query.all():
+        schedule_map.setdefault(row.teacher_id, {}).setdefault(row.day_of_week, set()).add(row.time_slot)
+    return schedule_map
+
+
+def scheduled_slots_for(teacher_id, target_date, schedule_map, day_slots=None, holidays=None):
+    """Các ca giáo viên CÓ LỊCH làm trong một ngày cụ thể.
+
+    day_slots: giới hạn trong tập ca cho trước (ví dụ các ca thực sự đã điểm danh);
+    mặc định là toàn bộ ca mở của ngày đó.
+    holidays : tập ngày nghỉ chung — ngày nghỉ thì không ai có lịch làm việc.
+    Giáo viên chưa cấu hình lịch nào => coi như làm tất cả các ca (tương thích dữ liệu cũ).
+    """
+    if holidays is not None and target_date in holidays:
+        return set()
+    open_slots = set(get_time_slots_for_date(target_date)) if day_slots is None else set(day_slots)
+    teacher_days = schedule_map.get(teacher_id)
+    if not teacher_days:
+        return open_slots
+    day_of_week = ISO_DAY_TO_SCHEDULE_DAY.get(target_date.isoweekday())
+    if day_of_week is None:
+        return set()
+    return set(teacher_days.get(day_of_week, set())) & open_slots
+
+
+def build_work_schedule_grid():
+    """Dữ liệu dựng bảng cài đặt lịch đi làm: mỗi giáo viên x mỗi thứ x mỗi ca."""
+    teachers = get_attendance_teachers()
+    schedule_map = get_teacher_schedule_map([t.id for t in teachers])
+
+    rows = []
+    for teacher in teachers:
+        teacher_days = schedule_map.get(teacher.id, {})
+        days = []
+        for day in WORK_SCHEDULE_DAYS:
+            selected = teacher_days.get(day, set())
+            slots = []
+            for slot_key, slot_label in TEACHER_ATTENDANCE_SLOTS:
+                if slot_label not in get_time_slots_for_day(day):
+                    continue
+                slots.append({
+                    'key': slot_key,
+                    'label': TEACHER_SLOT_SHORT_NAMES.get(slot_label, slot_label),
+                    'full_label': slot_label,
+                    'checked': slot_label in selected,
+                    'field': f'ws_{teacher.id}_{day}',
+                })
+            days.append({'day': day, 'label': WEEKDAY_LABELS[day], 'slots': slots})
+        rows.append({
+            'id': teacher.id,
+            'name': teacher.label,
+            'username': teacher.username,
+            'days': days,
+            'configured': bool(teacher_days),
+            'total_slots': sum(len(v) for v in teacher_days.values()),
+        })
+    return rows
+
+
+def save_work_schedule(selected_by_teacher_day, actor_id):
+    """Ghi lại lịch đi làm. selected_by_teacher_day: {(teacher_id, day): set(slot_label)}."""
+    teachers = get_attendance_teachers()
+    teacher_ids = {t.id for t in teachers}
+    existing = {
+        (r.teacher_id, r.day_of_week, r.time_slot): r
+        for r in TeacherWorkSchedule.query.filter(
+            TeacherWorkSchedule.teacher_id.in_(list(teacher_ids))).all()
+    } if teacher_ids else {}
+
+    wanted = set()
+    for (teacher_id, day), slots in selected_by_teacher_day.items():
+        if teacher_id not in teacher_ids or day not in WORK_SCHEDULE_DAYS:
+            continue
+        allowed = set(get_time_slots_for_day(day))
+        for slot_label in slots:
+            if slot_label in allowed:
+                wanted.add((teacher_id, day, slot_label))
+
+    changed = 0
+    for key in wanted - set(existing):
+        db.session.add(TeacherWorkSchedule(
+            teacher_id=key[0], day_of_week=key[1], time_slot=key[2], update_by=actor_id))
+        changed += 1
+    for key in set(existing) - wanted:
+        db.session.delete(existing[key])
+        changed += 1
+
+    db.session.commit()
+    return changed
+
+
 def _sort_users_by_label(users):
     return sorted(users, key=lambda u: ((u.display_name or u.username or '').lower(), u.username or ''))
 
@@ -421,38 +611,73 @@ def build_teacher_slot_rows(target_date):
     """
     marks = get_teacher_attendance_map(target_date)
     teachers = get_attendance_teachers()
+    schedule_map = get_teacher_schedule_map([t.id for t in teachers])
+    holidays = get_holiday_dates(target_date, target_date)
 
     groups = []
     for slot_key, slot_label in get_teacher_attendance_slots(target_date):
+        slot_teachers = []
+        scheduled_names = []
+        has_record = False
+        has_scheduled = False
+        for t in teachers:
+            record = marks.get((t.id, slot_label))
+            is_scheduled = slot_label in scheduled_slots_for(
+                t.id, target_date, schedule_map, holidays=holidays)
+            if record is not None:
+                has_record = True
+            # Chỉ lịch ĐÃ cấu hình mới được dùng để tự bật ca; giáo viên chưa cấu hình
+            # được coi là làm mọi ca nên không thể dùng làm căn cứ "ca này có diễn ra".
+            if is_scheduled and schedule_map.get(t.id):
+                has_scheduled = True
+                scheduled_names.append(t.label)
+            is_present = bool(record.is_present) if record is not None else False
+            slot_teachers.append({
+                'id': t.id,
+                'name': t.label,
+                'is_present': is_present,
+                'is_scheduled': is_scheduled,
+                # Không có lịch ca này => làm mờ và khoá ô tick. Giáo viên ĐANG được
+                # ghi nhận có mặt thì không khoá, nếu không lần lưu sau sẽ xoá mất
+                # dữ liệu đã có (ô bị disable không được gửi lên server).
+                'is_disabled': (not is_scheduled) and (not is_present),
+            })
         groups.append({
             'key': slot_key,
             'label': slot_label,
-            'teachers': [{
-                'id': t.id,
-                'name': t.label,
-                'is_present': bool(marks[(t.id, slot_label)].is_present) if (t.id, slot_label) in marks else False,
-            } for t in teachers]
+            'teachers': slot_teachers,
+            'scheduled_names': scheduled_names,
+            # Ca được mở mặc định khi có giáo viên theo lịch hoặc đã có dữ liệu điểm danh
+            'is_active': has_record or has_scheduled,
         })
 
-    late_row = [{
-        'id': t.id,
-        'name': t.label,
-        'is_late': any(
-            r.is_late for (tid, _), r in marks.items() if tid == t.id
-        ),
-    } for t in teachers]
+    late_row = []
+    for t in teachers:
+        is_late = any(r.is_late for (tid, _), r in marks.items() if tid == t.id)
+        works_today = bool(scheduled_slots_for(t.id, target_date, schedule_map, holidays=holidays))
+        has_record_today = any(tid == t.id for (tid, _) in marks)
+        late_row.append({
+            'id': t.id,
+            'name': t.label,
+            'is_late': is_late,
+            'is_scheduled': works_today,
+            'is_disabled': (not works_today) and (not is_late) and (not has_record_today),
+        })
 
     return groups, late_row
 
 
-def save_teacher_attendance(target_date, present_by_slot, late_ids, actor_id):
+def save_teacher_attendance(target_date, present_by_slot, late_ids, actor_id, active_slot_keys=None):
     """Lưu điểm danh giáo viên cho 1 ngày.
 
     - present_by_slot: {slot_key: set(teacher_id)} — có mặt, tách theo từng ca.
     - late_ids       : set(teacher_id) — đi làm muộn, tính theo NGÀY (không chia ca);
                        cờ này được ghi lên mọi bản ghi của giáo viên đó trong ngày.
-    Ca không có giáo viên nào được tick có mặt => coi như ca đó không diễn ra, xoá bản
-    ghi của ca đó trong ngày (nếu có) để không tính nhầm thành nghỉ.
+    - active_slot_keys: set(slot_key) — các ca THỰC SỰ DIỄN RA trong ngày (admin tick).
+      Ca không nằm trong tập này coi như không diễn ra, xoá bản ghi của ca đó (nếu có).
+      Truyền None để giữ hành vi cũ: ca có ít nhất 1 giáo viên có mặt mới được ghi
+      (chỉ dùng cho code gọi cũ — giao diện luôn truyền cờ tường minh, nhờ vậy ca chỉ
+      có đúng 1 giáo viên và giáo viên đó nghỉ vẫn được lưu lại thành ngày nghỉ).
     """
     teachers = get_attendance_teachers()
     existing = get_teacher_attendance_map(target_date)
@@ -461,7 +686,12 @@ def save_teacher_attendance(target_date, present_by_slot, late_ids, actor_id):
 
     for slot_key, slot_label in get_teacher_attendance_slots(target_date):
         present_ids = present_by_slot.get(slot_key, set())
-        slot_has_data = bool(present_ids)
+        # Ca được ghi nhận khi admin tick "có diễn ra" HOẶC có ít nhất 1 giáo viên
+        # được tick có mặt (tick có mặt không bao giờ bị cờ ca xoá mất).
+        if active_slot_keys is None:
+            slot_has_data = bool(present_ids)
+        else:
+            slot_has_data = (slot_key in active_slot_keys) or bool(present_ids)
 
         for teacher in teachers:
             record = existing.get((teacher.id, slot_label))
@@ -496,21 +726,31 @@ def save_teacher_attendance(target_date, present_by_slot, late_ids, actor_id):
 def build_teacher_attendance_stats(start_date, end_date):
     """Thống kê chuyên cần giáo viên theo CA trong khoảng ngày.
 
-    - Một (ngày, ca) được coi là ca làm việc nếu đã có bản ghi điểm danh của ca đó.
-    - Số ca đi làm  = số ca được tick có mặt.
-    - Số ca đi muộn = số ca được tick đi muộn.
-    - Số ca nghỉ    = tổng số ca đã điểm danh − số ca đi làm
-      (làm 1 ca trong ngày 2 ca => nghỉ 1 ca; nghỉ cả ngày => nghỉ đủ số ca của ngày đó).
-    - Nghỉ cả ngày  = số ngày mà giáo viên không đi làm ca nào trong các ca đã điểm danh.
+    - Một (ngày, ca) được coi là ca có diễn ra nếu đã có bản ghi điểm danh của ca đó.
+    - Số ca theo lịch = các ca đã diễn ra MÀ giáo viên có lịch đi làm (xem
+      TeacherWorkSchedule). Giáo viên chưa cấu hình lịch => tính tất cả các ca.
+    - Số ca đi làm  = số ca được tick có mặt (kể cả ca dạy thay ngoài lịch).
+    - Số ca nghỉ    = số ca theo lịch mà giáo viên không có mặt.
+    - Nghỉ cả ngày  = ngày giáo viên có lịch nhưng không đi ca nào theo lịch.
+    - Ngày nghỉ chung của trung tâm (HolidayDate) bị loại khỏi toàn bộ cách tính:
+      không tính ca theo lịch, không ai bị tính nghỉ ngày đó.
+    - Số ngày nghỉ (quy đổi) = tổng theo từng ngày của (số ca nghỉ / số ca theo lịch),
+      nên nghỉ 1 trong 2 ca của một ngày = 0.5 ngày. Đây là số dùng cho bảng lương.
     """
     records = TeacherAttendance.query.filter(
         TeacherAttendance.date >= start_date,
         TeacherAttendance.date <= end_date
     ).all()
+    teachers_list = get_attendance_teachers()
+    schedule_map = get_teacher_schedule_map([t.id for t in teachers_list])
+    holiday_map = get_holiday_map(start_date, end_date)
+    holidays = set(holiday_map)
 
-    # Các ca thực sự đã điểm danh, nhóm theo ngày
+    # Các ca thực sự đã điểm danh, nhóm theo ngày — bỏ qua ngày nghỉ chung
     slots_by_day = {}
     for r in records:
+        if r.date in holidays:
+            continue
         slots_by_day.setdefault(r.date, set()).add(r.time_slot)
 
     marked_days = sorted(slots_by_day)
@@ -532,21 +772,30 @@ def build_teacher_attendance_stats(start_date, end_date):
         return TEACHER_SLOT_SHORT_NAMES.get(label, label)
 
     stats = []
-    for teacher in get_attendance_teachers():
+    for teacher in teachers_list:
         bucket = per_teacher.get(teacher.id, {'present': 0})
-        absent_slots = max(0, total_slots - bucket['present'])
         teacher_late_days = sorted(late_days.get(teacher.id, set()))
 
-        # Chi tiết từng ngày nghỉ: cả ngày / chỉ Ca 1 / chỉ Ca 2
+        # Chi tiết từng ngày nghỉ: cả ngày / chỉ Ca 1 / chỉ Ca 2 — chỉ xét ca có trong lịch
         absent_days = []
+        absent_slots = 0
+        scheduled_slots_count = 0
+        absent_day_fraction = 0.0
         full_day_off = 0
         for day in marked_days:
             day_slots = slots_by_day[day]
+            scheduled = scheduled_slots_for(teacher.id, day, schedule_map, day_slots,
+                                            holidays=holidays)
+            if not scheduled:
+                continue  # Hôm đó giáo viên không có lịch làm việc => không tính nghỉ
+            scheduled_slots_count += len(scheduled)
             attended = present_slots_by_day.get((teacher.id, day), set())
-            missing = day_slots - attended
+            missing = scheduled - attended
             if not missing:
                 continue
-            if not attended:
+            absent_slots += len(missing)
+            absent_day_fraction += len(missing) / len(scheduled)
+            if not (attended & scheduled):
                 full_day_off += 1
                 kind, text = 'full', 'Cả ngày'
             else:
@@ -570,8 +819,12 @@ def build_teacher_attendance_stats(start_date, end_date):
             'late_count': len(teacher_late_days),
             'late_days': [{'date': d, 'date_text': d.strftime('%d/%m')} for d in teacher_late_days],
             'absent_count': absent_slots,
+            'scheduled_count': scheduled_slots_count,
+            'absent_day_count': round(absent_day_fraction, 2),
             'full_day_off_count': full_day_off,
             'absent_days': absent_days,
+            'has_custom_schedule': bool(schedule_map.get(teacher.id)),
+            'holiday_count': len(holidays),
         })
     return stats, total_slots, total_days, marked_days
 
@@ -590,8 +843,33 @@ def zip_filter(a, b):
     return zip(a, b)
 
 
+def vnd_filter(value):
+    """Định dạng tiền VND: 5000000 -> '5.000.000'. None/rỗng -> '—'."""
+    if value is None or value == '':
+        return '—'
+    try:
+        return f'{int(round(float(value))):,}'.replace(',', '.')
+    except (TypeError, ValueError):
+        return '—'
+
+
+def daynum_filter(value):
+    """Số ngày: bỏ phần thập phân nếu là số nguyên (2.0 -> '2', 1.5 -> '1,5')."""
+    if value is None or value == '':
+        return '—'
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return '—'
+    if abs(number - round(number)) < 1e-9:
+        return str(int(round(number)))
+    return f'{number:g}'.replace('.', ',')
+
+
 app = Flask(__name__, instance_relative_config=True)
 app.jinja_env.filters['zip'] = zip_filter
+app.jinja_env.filters['vnd'] = vnd_filter
+app.jinja_env.filters['daynum'] = daynum_filter
 app.config['SECRET_KEY'] = 'lopcophuong@2026'
 # Ghi nhớ đăng nhập: cookie remember của Flask-Login có hiệu lực 15 ngày
 app.config['REMEMBER_COOKIE_DURATION'] = timedelta(days=15)
@@ -941,6 +1219,8 @@ def teacher_attendance():
     end_of_month = date(selected_year, selected_month, last_day)
 
     teacher_groups, teacher_late_row = build_teacher_slot_rows(selected_date)
+    selected_holiday = get_holiday_map(selected_date, selected_date).get(selected_date)
+    month_holidays = sorted(get_holiday_map(start_of_month, end_of_month).items())
     has_teacher_accounts = bool(get_attendance_teachers())
     can_edit_teacher_attendance = current_user.role == 'admin'
 
@@ -954,6 +1234,10 @@ def teacher_attendance():
                            selected_date=selected_date.strftime('%Y-%m-%d'),
                            teacher_groups=teacher_groups,
                            teacher_late_row=teacher_late_row,
+                           selected_holiday=selected_holiday,
+                           month_holidays=[{'date_text': d.strftime('%d/%m'), 'note': (r.note or '')}
+                                           for d, r in month_holidays],
+                           weekday_labels=WEEKDAY_LABELS,
                            can_edit_teacher_attendance=can_edit_teacher_attendance,
                            has_teacher_accounts=has_teacher_accounts,
                            stats=stats,
@@ -992,10 +1276,344 @@ def save_teacher_attendance_route():
         for slot_key, _ in get_teacher_attendance_slots(target_date)
     }
     late_ids = to_int_set(request.form.getlist('late_teacher_ids'))
+    active_slot_keys = set(request.form.getlist('active_slots'))
 
-    save_teacher_attendance(target_date, present_by_slot, late_ids, current_user.id)
+    save_teacher_attendance(target_date, present_by_slot, late_ids, current_user.id,
+                            active_slot_keys=active_slot_keys)
     flash(f"Đã lưu điểm danh giáo viên ngày {target_date.strftime('%d/%m/%Y')}.", 'success')
     return redirect_back('teacher_attendance', date=target_date.strftime('%Y-%m-%d'))
+
+
+# ---------------------------------------------------------------------------
+# Quản lý lương giáo viên
+# ---------------------------------------------------------------------------
+def parse_money(raw_value, default=0):
+    """Đọc số tiền người dùng nhập: chấp nhận '5.000.000', '5,000,000', '5000000'."""
+    if raw_value is None:
+        return default
+    digits = re.sub(r'[^0-9]', '', str(raw_value))
+    if not digits:
+        return default
+    try:
+        return int(digits)
+    except ValueError:
+        return default
+
+
+def parse_optional_int(raw_value):
+    if raw_value is None or str(raw_value).strip() == '':
+        return None
+    digits = re.sub(r'[^0-9]', '', str(raw_value))
+    if not digits:
+        return None
+    try:
+        return int(digits)
+    except ValueError:
+        return None
+
+
+def parse_optional_float(raw_value):
+    if raw_value is None or str(raw_value).strip() == '':
+        return None
+    text = str(raw_value).strip().replace(',', '.')
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if value < 0:
+        return None
+    return round(value, 2)
+
+
+def get_salary_config_map():
+    return {c.teacher_id: c for c in TeacherSalaryConfig.query.all()}
+
+
+def get_monthly_salary_map(month, year):
+    rows = TeacherMonthlySalary.query.filter(
+        TeacherMonthlySalary.month == month,
+        TeacherMonthlySalary.year == year
+    ).all()
+    return {r.teacher_id: r for r in rows}
+
+
+def get_auto_absent_days(month, year):
+    """Dữ liệu chuyên cần của tháng, lấy sang từ phần điểm danh giáo viên.
+
+    Trả về map teacher_id -> dòng thống kê (số ngày nghỉ quy đổi, chi tiết ngày nghỉ,
+    số ngày đi muộn...) để dựng cả bảng lương lẫn phiếu lương chi tiết.
+    """
+    last_day = calendar.monthrange(year, month)[1]
+    stats, _, _, _ = build_teacher_attendance_stats(date(year, month, 1), date(year, month, last_day))
+    return {row['id']: row for row in stats}
+
+
+def build_salary_rows(month, year):
+    """Bảng lương của tất cả giáo viên trong một tháng.
+
+    Công thức:
+      Lương trừ ngày nghỉ = Lương cứng x (Số ngày nghỉ / Số ngày làm việc trong tháng)
+      Lương chuyên cần chỉ được nhận khi Số ngày nghỉ = 0
+      Thực nhận = Lương cứng + Lương chuyên cần (nếu đủ điều kiện) − Lương trừ ngày nghỉ
+    Thiếu "Số ngày làm việc trong tháng" => không tính được, trả về None để hiển thị "—".
+    """
+    teachers = get_attendance_teachers()
+    configs = get_salary_config_map()
+    monthlies = get_monthly_salary_map(month, year)
+    attendance_stats = get_auto_absent_days(month, year)
+
+    rows = []
+    for teacher in teachers:
+        config = configs.get(teacher.id)
+        monthly = monthlies.get(teacher.id)
+
+        # Lương của tháng được chốt lại khi lưu lần đầu; chưa lưu thì lấy theo cấu hình
+        base = monthly.base_salary if monthly and monthly.base_salary is not None else (config.base_salary if config else 0)
+        diligence = monthly.diligence_salary if monthly and monthly.diligence_salary is not None else (config.diligence_salary if config else 0)
+        base = max(0, int(base or 0))
+        diligence = max(0, int(diligence or 0))
+
+        working_days = monthly.working_days if monthly else None
+        attendance_row = attendance_stats.get(teacher.id) or {}
+        auto_value = round(float(attendance_row.get('absent_day_count', 0) or 0), 2)
+        override = monthly.absent_days_override if monthly else None
+        absent_days = round(float(override if override is not None else auto_value), 2)
+
+        if working_days and working_days > 0:
+            deduction = int(round(base * absent_days / working_days))
+            deduction = max(0, min(deduction, base))
+            diligence_paid = diligence if absent_days == 0 else 0
+            net = base + diligence_paid - deduction
+            computable = True
+        else:
+            deduction = None
+            diligence_paid = None
+            net = None
+            computable = False
+
+        rows.append({
+            'id': teacher.id,
+            'name': teacher.label,
+            'username': teacher.username,
+            'base_salary': base,
+            'diligence_salary': diligence,
+            'config_base': config.base_salary if config else 0,
+            'config_diligence': config.diligence_salary if config else 0,
+            'working_days': working_days,
+            'absent_days': absent_days,
+            'auto_absent_days': auto_value,
+            'is_absent_overridden': override is not None,
+            # Chi tiết lấy từ điểm danh, dùng cho phiếu lương gửi giáo viên
+            'absent_detail': [
+                {'date_text': d['date_text'], 'text': d['text']}
+                for d in attendance_row.get('absent_days', [])
+            ],
+            'present_count': attendance_row.get('present_count', 0),
+            'scheduled_count': attendance_row.get('scheduled_count', 0),
+            'late_count': attendance_row.get('late_count', 0),
+            'late_days_text': ', '.join(
+                d['date_text'] for d in attendance_row.get('late_days', [])
+            ),
+            'deduction': deduction,
+            'diligence_paid': diligence_paid,
+            'net_salary': net,
+            'computable': computable,
+            'is_locked': bool(monthly and monthly.base_salary is not None),
+            'note': (monthly.note if monthly else None) or '',
+        })
+    return rows
+
+
+@app.route('/teacher_attendance/work_schedule', methods=['POST'])
+@login_required
+@admin_required
+def save_work_schedule_route():
+    """Lưu lịch đi làm cố định của từng giáo viên (thứ + ca)."""
+    selected = {}
+    for teacher in get_attendance_teachers():
+        for day in WORK_SCHEDULE_DAYS:
+            values = request.form.getlist(f'ws_{teacher.id}_{day}')
+            selected[(teacher.id, day)] = {
+                TEACHER_SLOT_LABELS[v] for v in values if v in TEACHER_SLOT_LABELS
+            }
+    changed = save_work_schedule(selected, current_user.id)
+    if changed:
+        flash(f'Đã cập nhật lịch đi làm của giáo viên ({changed} thay đổi).', 'success')
+    else:
+        flash('Lịch đi làm không có thay đổi nào.', 'info')
+    return redirect_back('salary_management')
+
+
+@app.route('/salary/holidays', methods=['POST'])
+@login_required
+@admin_required
+def save_holidays_route():
+    """Lưu danh sách ngày nghỉ chung của một tháng."""
+    month, year = _resolve_salary_period()
+    reason = (request.form.get('holiday_reason') or '').strip()[:200]
+
+    selected = []
+    for raw in request.form.getlist('holiday_dates'):
+        try:
+            selected.append(datetime.strptime(raw, '%Y-%m-%d').date())
+        except (ValueError, TypeError):
+            continue
+
+    changed = save_holiday_dates(month, year, selected, reason, current_user.id)
+    if changed:
+        flash(f'Đã cập nhật ngày nghỉ tháng {month}/{year} ({len(selected)} ngày nghỉ).', 'success')
+    else:
+        flash(f'Ngày nghỉ tháng {month}/{year} không có thay đổi nào.', 'info')
+    return redirect_back('salary_management', month=month, year=year)
+
+
+# ---------------------------------------------------------------------------
+# Quản lý lương
+# ---------------------------------------------------------------------------
+def _resolve_salary_period():
+    today = datetime.now().date()
+    try:
+        month = int(request.values.get('month', today.month))
+        year = int(request.values.get('year', today.year))
+    except (TypeError, ValueError):
+        month, year = today.month, today.year
+    if not (1 <= month <= 12):
+        month = today.month
+    if not (2000 <= year <= 2100):
+        year = today.year
+    return month, year
+
+
+@app.route('/salary', methods=['GET'])
+@login_required
+@admin_required
+def salary_management():
+    today = datetime.now().date()
+    month, year = _resolve_salary_period()
+    rows = build_salary_rows(month, year)
+    work_schedule_rows = build_work_schedule_grid()
+    holiday_weeks, holiday_selected = build_holiday_month_grid(month, year)
+
+    totals = {
+        'base': sum(r['base_salary'] for r in rows),
+        'diligence': sum((r['diligence_paid'] or 0) for r in rows),
+        'deduction': sum((r['deduction'] or 0) for r in rows),
+        'net': sum((r['net_salary'] or 0) for r in rows),
+    }
+
+    return render_template('salary_management.html',
+                           rows=rows,
+                           totals=totals,
+                           work_schedule_rows=work_schedule_rows,
+                           holiday_weeks=holiday_weeks,
+                           holiday_headers=HOLIDAY_WEEKDAY_HEADERS,
+                           holiday_selected=holiday_selected,
+                           can_edit_teacher_attendance=True,
+                           selected_month=month,
+                           selected_year=year,
+                           months=[{'value': i, 'name': f'Tháng {i}'} for i in range(1, 13)],
+                           years=range(today.year + 1, 2022, -1),
+                           current_url=build_current_url())
+
+
+@app.route('/salary/config', methods=['POST'])
+@login_required
+@admin_required
+def save_salary_config_route():
+    """Lưu lương cứng / lương chuyên cần cố định của từng giáo viên."""
+    configs = get_salary_config_map()
+    now = datetime.utcnow()
+    changed = 0
+
+    for teacher in get_attendance_teachers():
+        base_raw = request.form.get(f'base_{teacher.id}')
+        diligence_raw = request.form.get(f'diligence_{teacher.id}')
+        if base_raw is None and diligence_raw is None:
+            continue
+        base = max(0, parse_money(base_raw, 0))
+        diligence = max(0, parse_money(diligence_raw, 0))
+
+        config = configs.get(teacher.id)
+        if config is None:
+            db.session.add(TeacherSalaryConfig(
+                teacher_id=teacher.id, base_salary=base, diligence_salary=diligence,
+                update_by=current_user.id, updated_at=now))
+            changed += 1
+        elif config.base_salary != base or config.diligence_salary != diligence:
+            config.base_salary = base
+            config.diligence_salary = diligence
+            config.update_by = current_user.id
+            config.updated_at = now
+            changed += 1
+
+    db.session.commit()
+    flash(f'Đã lưu dữ liệu lương cố định ({changed} giáo viên thay đổi).'
+          if changed else 'Dữ liệu lương cố định không có thay đổi nào.',
+          'success' if changed else 'info')
+    return redirect_back('salary_management')
+
+
+@app.route('/salary/month', methods=['POST'])
+@login_required
+@admin_required
+def save_monthly_salary_route():
+    """Lưu dữ liệu theo tháng: số ngày làm việc và số ngày nghỉ (sửa tay)."""
+    month, year = _resolve_salary_period()
+    configs = get_salary_config_map()
+    monthlies = get_monthly_salary_map(month, year)
+    now = datetime.utcnow()
+    changed = 0
+
+    for teacher in get_attendance_teachers():
+        working_days = parse_optional_int(request.form.get(f'working_days_{teacher.id}'))
+        absent_override = parse_optional_float(request.form.get(f'absent_days_{teacher.id}'))
+        note = (request.form.get(f'note_{teacher.id}') or '').strip() or None
+
+        row = monthlies.get(teacher.id)
+        if row is None:
+            if working_days is None and absent_override is None and note is None:
+                continue
+            config = configs.get(teacher.id)
+            row = TeacherMonthlySalary(
+                teacher_id=teacher.id, month=month, year=year,
+                # Chốt lương của tháng này, sửa lương về sau không ảnh hưởng tháng cũ.
+                # Chưa cấu hình lương => để trống, tháng này vẫn bám theo lương cố định
+                # (nếu chốt 0 đ thì nhập lương về sau sẽ không bao giờ vào được tháng này).
+                base_salary=config.base_salary if config else None,
+                diligence_salary=config.diligence_salary if config else None,
+                created_at=now)
+            db.session.add(row)
+        row.working_days = working_days
+        row.absent_days_override = absent_override
+        row.note = note
+        row.update_by = current_user.id
+        row.updated_at = now
+        changed += 1
+
+    db.session.commit()
+    flash(f'Đã lưu bảng lương tháng {month}/{year}.', 'success')
+    return redirect_back('salary_management', month=month, year=year)
+
+
+@app.route('/salary/relock/<int:teacher_id>', methods=['POST'])
+@login_required
+@admin_required
+def relock_monthly_salary_route(teacher_id):
+    """Cập nhật lại mức lương của tháng theo dữ liệu cố định mới nhất."""
+    month, year = _resolve_salary_period()
+    row = TeacherMonthlySalary.query.filter_by(
+        teacher_id=teacher_id, month=month, year=year).first()
+    config = TeacherSalaryConfig.query.filter_by(teacher_id=teacher_id).first()
+    if row is None or config is None:
+        flash('Chưa có dữ liệu để cập nhật lại.', 'warning')
+    else:
+        row.base_salary = config.base_salary
+        row.diligence_salary = config.diligence_salary
+        row.update_by = current_user.id
+        row.updated_at = datetime.utcnow()
+        db.session.commit()
+        flash(f'Đã áp dụng mức lương mới nhất cho tháng {month}/{year}.', 'success')
+    return redirect_back('salary_management', month=month, year=year)
 
 
 # Student management routes (Admin only)
