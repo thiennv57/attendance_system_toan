@@ -63,6 +63,8 @@
                                                    {% if not can_edit_teacher_attendance %}disabled{% endif %}>
                                             <label class="form-check-label" for="dash_{{ group.key }}_present_{{ t.id }}">{{ t.name }}</label>
                                         </div>
+                                        {% else %}
+                                        <span class="text-muted small">Không có giáo viên theo lịch.</span>
                                         {% endfor %}
                                     </div>
                                 </td>
@@ -85,6 +87,8 @@
                                                    {% if not can_edit_teacher_attendance %}disabled{% endif %}>
                                             <label class="form-check-label" for="dash_late_{{ t.id }}">{{ t.name }}</label>
                                         </div>
+                                        {% else %}
+                                        <span class="text-muted small">Không có giáo viên theo lịch.</span>
                                         {% endfor %}
                                     </div>
                                 </td>

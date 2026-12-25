@@ -10,9 +10,7 @@ document.addEventListener('DOMContentLoaded', function () {
     // ----- Theo dõi thay đổi chưa lưu -------------------------------------
     function trackedInputs() {
         if (!form) { return []; }
-        return Array.from(form.querySelectorAll('input[type="checkbox"]')).filter(function (i) {
-            return i.id !== 'allowOffSchedule';
-        });
+        return Array.from(form.querySelectorAll('input[type="checkbox"]'));
     }
     // So với defaultChecked (trạng thái server gửi về), không cộng dồn số lần chạm
     function isDirty(input) { return !input.disabled && input.checked !== input.defaultChecked; }
@@ -39,15 +37,6 @@ document.addEventListener('DOMContentLoaded', function () {
     function restoreDraft() {
         var draft = readDraft();
         var ids = Object.keys(draft);
-        var toggle = byId('allowOffSchedule');
-        var needsOffSchedule = ids.some(function (id) {
-            var input = byId(id);
-            return input && input.disabled && input.dataset.offSchedule && draft[id];
-        });
-        if (toggle && needsOffSchedule) {
-            toggle.checked = true;
-            toggle.dispatchEvent(new Event('change', { bubbles: true }));
-        }
         ids.forEach(function (id) {
             var input = byId(id);
             if (input && !input.disabled) { input.checked = draft[id]; }

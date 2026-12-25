@@ -8,6 +8,11 @@
         <h4 class="mb-0 fw-bold"><i class="fas fa-chalkboard-user me-2"></i>Điểm danh giáo viên</h4>
         <div class="d-flex gap-2">
             {% if can_edit_teacher_attendance %}
+            {% if has_teacher_accounts %}
+            <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#makeupModal">
+                <i class="fas fa-user-plus me-1"></i>Điểm danh bù
+            </button>
+            {% endif %}
             <a href="{{ url_for('salary_management') }}" class="btn btn-outline-primary btn-sm">
                 <i class="fas fa-gear me-1"></i>Cài đặt lịch đi làm &amp; ngày nghỉ
             </a>
@@ -92,23 +97,22 @@
                                 <td>
                                     <div class="d-flex flex-wrap gap-3 ta-chips">
                                         {% for t in group.teachers %}
-                                        <div class="form-check ta-chip {% if t.is_disabled %}opacity-50{% endif %}"
-                                             {% if t.is_disabled %}title="Giáo viên không có lịch làm ca này"{% endif %}>
+                                        <div class="form-check ta-chip">
                                             <input class="form-check-input js-present" type="checkbox" name="present_{{ group.key }}"
                                                    value="{{ t.id }}" id="{{ group.key }}_present_{{ t.id }}"
                                                    {% if t.is_present %}checked{% endif %}
-                                                   {% if t.is_disabled %}data-off-schedule="1"{% endif %}
-                                                   {% if not can_edit_teacher_attendance or t.is_disabled %}disabled{% endif %}>
-                                            <label class="form-check-label {% if t.is_disabled %}text-muted{% endif %}"
-                                                   for="{{ group.key }}_present_{{ t.id }}">
+                                                   {% if not can_edit_teacher_attendance %}disabled{% endif %}>
+                                            <label class="form-check-label" for="{{ group.key }}_present_{{ t.id }}">
                                                 {{ t.name }}
-                                                {% if t.is_disabled %}
-                                                <span class="badge bg-light text-muted border ms-1 js-offsched-badge">không có ca</span>
+                                                {% if t.is_makeup %}
+                                                <span class="badge bg-info text-dark ms-1">điểm danh bù</span>
                                                 {% elif not t.is_scheduled %}
                                                 <span class="badge bg-warning text-dark ms-1" title="Đang được ghi nhận có mặt dù không có lịch — ca dạy thay">dạy thay</span>
                                                 {% endif %}
                                             </label>
                                         </div>
+                                        {% else %}
+                                        <span class="text-muted small">Không có giáo viên theo lịch.</span>
                                         {% endfor %}
                                     </div>
                                 </td>
@@ -124,19 +128,15 @@
                                 <td>
                                     <div class="d-flex flex-wrap gap-3 ta-chips">
                                         {% for t in teacher_late_row %}
-                                        <div class="form-check ta-chip ta-chip--late {% if t.is_disabled %}opacity-50{% endif %}"
-                                             {% if t.is_disabled %}title="Giáo viên không có lịch làm việc hôm nay"{% endif %}>
+                                        <div class="form-check ta-chip ta-chip--late">
                                             <input class="form-check-input js-present" type="checkbox" name="late_teacher_ids"
                                                    value="{{ t.id }}" id="late_{{ t.id }}"
                                                    {% if t.is_late %}checked{% endif %}
-                                                   {% if t.is_disabled %}data-off-schedule="1"{% endif %}
-                                                   {% if not can_edit_teacher_attendance or t.is_disabled %}disabled{% endif %}>
-                                            <label class="form-check-label {% if t.is_disabled %}text-muted{% endif %}"
-                                                   for="late_{{ t.id }}">
-                                                {{ t.name }}
-                                                {% if t.is_disabled %}<span class="badge bg-light text-muted border ms-1 js-offsched-badge">không có ca</span>{% endif %}
-                                            </label>
+                                                   {% if not can_edit_teacher_attendance %}disabled{% endif %}>
+                                            <label class="form-check-label" for="late_{{ t.id }}">{{ t.name }}</label>
                                         </div>
+                                        {% else %}
+                                        <span class="text-muted small">Không có giáo viên theo lịch.</span>
                                         {% endfor %}
                                     </div>
                                 </td>
@@ -149,17 +149,9 @@
                     Bỏ tick <strong>"Ca này có diễn ra"</strong> nếu hôm đó không có ca — bản ghi của ca sẽ bị xoá và
                     không ai bị tính nghỉ. Ca có diễn ra mà giáo viên <strong>có lịch</strong> nhưng không được tick
                     có mặt sẽ được tính là <strong>nghỉ</strong>.
-                    Giáo viên bị làm mờ và khoá là <strong>không có lịch làm ca đó</strong>
-                    (sửa ở <a href="{{ url_for('salary_management') }}">Cài đặt lịch đi làm</a>).
+                    Danh sách chỉ hiện giáo viên có lịch. Giáo viên dạy ca <strong>không có lịch</strong>: bấm <strong>Điểm danh bù</strong> — chỉ cộng công
+                    cho người đó, không ai khác bị tính nghỉ. Muốn huỷ thì bỏ tick người đó rồi lưu.
                 </div>
-                {% if can_edit_teacher_attendance %}
-                <div class="form-check form-switch mb-3">
-                    <input class="form-check-input" type="checkbox" id="allowOffSchedule">
-                    <label class="form-check-label small" for="allowOffSchedule">
-                        Cho phép điểm danh giáo viên <strong>ngoài lịch</strong> (ghi ca dạy thay)
-                    </label>
-                </div>
-                {% endif %}
                 {% if can_edit_teacher_attendance %}
                 <div class="savebar">
                     <div class="savebar__info" aria-live="polite">
@@ -238,7 +230,9 @@
                                 {% endif %}
                             </td>
                             <td class="text-center" data-label="Số ca theo lịch"><span class="badge bg-info text-dark rounded-pill fs-6">{{ row.scheduled_count }}</span></td>
-                            <td class="text-center" data-label="Số ca đi làm"><span class="badge bg-success rounded-pill fs-6">{{ row.present_count }}</span></td>
+                            <td class="text-center" data-label="Số ca đi làm"><span class="badge bg-success rounded-pill fs-6">{{ row.present_count }}</span>
+                                {% if row.makeup_texts %}<div class="small text-muted mt-1">Bù: {{ row.makeup_texts | join(', ') }}</div>{% endif %}
+                            </td>
                             <td class="text-center" data-label="Số ngày đi muộn">
                                 <span class="badge bg-warning text-dark rounded-pill fs-6">{{ row.late_count }}</span>
                                 {% if row.late_days %}
@@ -273,25 +267,66 @@
         </div>
     </div>
 </div>
+{% if can_edit_teacher_attendance and has_teacher_accounts %}
+<div class="modal fade" id="makeupModal" tabindex="-1" aria-labelledby="makeupModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form method="POST" action="{{ url_for('add_teacher_makeup_route') }}" class="modal-content" id="makeupForm">
+            <input type="hidden" name="return_to" value="{{ current_url }}">
+            <div class="modal-header">
+                <h5 class="modal-title" id="makeupModalTitle">Điểm danh bù giáo viên</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label for="makeup_teacher" class="form-label fw-semibold">Giáo viên</label>
+                    <select id="makeup_teacher" name="teacher_id" class="form-select" required>
+                        <option value="">Chọn giáo viên</option>
+                        {% for t in makeup_teachers %}
+                        <option value="{{ t.id }}">{{ t.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label for="makeup_date" class="form-label fw-semibold">Ngày</label>
+                    <input type="date" id="makeup_date" name="makeup_date" value="{{ selected_date }}" class="form-control" required>
+                </div>
+                <div class="form-label fw-semibold" id="makeupSlotLabel">Ca</div>
+                <div class="slot-chips" role="radiogroup" aria-labelledby="makeupSlotLabel">
+                    {% for slot in makeup_slots %}
+                    <input type="radio" class="btn-check" name="slot_key" value="{{ slot.key }}" id="makeup_slot_{{ slot.key }}"
+                           {% if slot.day_only %}data-day-only="{{ slot.day_only }}"{% endif %} required>
+                    <label class="slot-chip text-center" for="makeup_slot_{{ slot.key }}">
+                        <span class="slot-chip__name">{{ slot.parts[0] }}</span>
+                        <span class="slot-chip__time">{{ slot.parts[1] | replace(' ', '') }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Huỷ</button>
+                <button type="submit" class="btn btn-success">Lưu điểm danh bù</button>
+            </div>
+        </form>
+    </div>
+</div>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    var toggle = document.getElementById('allowOffSchedule');
-    if (!toggle) { return; }
-    toggle.addEventListener('change', function () {
-        document.querySelectorAll('.js-present[data-off-schedule="1"]').forEach(function (input) {
-            input.disabled = !toggle.checked;
-            var wrap = input.closest('.form-check');
-            if (wrap) { wrap.classList.toggle('opacity-50', !toggle.checked); }
-            var label = document.querySelector('label[for="' + input.id + '"]');
-            if (label) {
-                label.classList.toggle('text-muted', !toggle.checked);
-                var badge = label.querySelector('.js-offsched-badge');
-                if (badge) { badge.classList.toggle('d-none', toggle.checked); }
-            }
-            if (!toggle.checked) { input.checked = false; }
+    // Ca chiều chỉ mở Thứ Bảy: ẩn khi chọn ngày khác (7 = Thứ Bảy, trùng Schedule.day_of_week)
+    var dateInput = document.getElementById('makeup_date');
+    function syncSlots() {
+        var p = dateInput.value.split('-').map(Number);
+        var day = p.length === 3 ? new Date(p[0], p[1] - 1, p[2]).getDay() + 1 : 0;
+        document.querySelectorAll('#makeupForm [data-day-only]').forEach(function (radio) {
+            var open = Number(radio.dataset.dayOnly) === day;
+            radio.disabled = !open;
+            if (!open) { radio.checked = false; }
+            document.querySelector('label[for="' + radio.id + '"]').hidden = !open;
         });
-    });
+    }
+    dateInput.addEventListener('change', syncSlots);
+    syncSlots();
 });
 </script>
+{% endif %}
 <script src="{{ url_for('static', filename='js/attendance.js') }}?v={{ asset_v }}" defer></script>
 {% endblock %}

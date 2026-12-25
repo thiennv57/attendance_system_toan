@@ -451,7 +451,7 @@ body {
 .slot-chip__time { font-size: 13px; }
 .slot-chip:active { background: var(--app-sky-1); }
 @media (hover: hover) { .slot-chip:hover { background: var(--app-sky-1); } }
-.slot-chip.is-active, .slot-chip.is-active:hover { background: var(--app-blue); border-color: var(--app-blue); color: #fff; }
-.slot-chip:focus-visible { outline: 3px solid rgba(47, 111, 178, 0.35); outline-offset: 1px; }
+.slot-chip.is-active, .slot-chip.is-active:hover, .btn-check:checked + .slot-chip { background: var(--app-blue); border-color: var(--app-blue); color: #fff; }
+.slot-chip:focus-visible, .btn-check:focus-visible + .slot-chip { outline: 3px solid rgba(47, 111, 178, 0.35); outline-offset: 1px; }
 .slot-chip[hidden] { display: none; }
 .att-filter-card .form-control, .att-filter-card .form-select, .att-filter-card .btn { min-height: 46px; }

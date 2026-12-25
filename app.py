@@ -397,6 +397,13 @@ TEACHER_SLOT_SHORT_NAMES = {
     TIME_SLOT_2: 'Ca 2',
 }
 TEACHER_SLOT_ORDER = {label: i for i, (_, label) in enumerate(TEACHER_ATTENDANCE_SLOTS)}
+# Đánh dấu bản ghi điểm danh bù (cột note). Bản ghi bù chỉ tính công cho đúng giáo viên đó,
+# KHÔNG làm ca thành "có diễn ra", nếu không các giáo viên khác sẽ bị tính nghỉ oan.
+TEACHER_MAKEUP_NOTE = 'diem_danh_bu'
+
+
+def is_makeup_record(record):
+    return record is not None and record.note == TEACHER_MAKEUP_NOTE
 
 
 def get_teacher_attendance_slots(target_date):
@@ -647,7 +654,7 @@ def build_teacher_slot_rows(target_date):
             record = marks.get((t.id, slot_label))
             is_scheduled = slot_label in scheduled_slots_for(
                 t.id, target_date, schedule_map, holidays=holidays)
-            if record is not None:
+            if record is not None and not is_makeup_record(record):
                 has_record = True
             # Chỉ lịch ĐÃ cấu hình mới được dùng để tự bật ca; giáo viên chưa cấu hình
             # được coi là làm mọi ca nên không thể dùng làm căn cứ "ca này có diễn ra".
@@ -655,15 +662,16 @@ def build_teacher_slot_rows(target_date):
                 has_scheduled = True
                 scheduled_names.append(t.label)
             is_present = bool(record.is_present) if record is not None else False
+            # Không có lịch ca này => không hiện trong danh sách (thêm bằng "Điểm danh bù").
+            # Người ĐANG được ghi có mặt thì phải hiện, nếu không lần lưu sau sẽ mất công.
+            if not is_scheduled and not is_present:
+                continue
             slot_teachers.append({
                 'id': t.id,
                 'name': t.label,
                 'is_present': is_present,
                 'is_scheduled': is_scheduled,
-                # Không có lịch ca này => làm mờ và khoá ô tick. Giáo viên ĐANG được
-                # ghi nhận có mặt thì không khoá, nếu không lần lưu sau sẽ xoá mất
-                # dữ liệu đã có (ô bị disable không được gửi lên server).
-                'is_disabled': (not is_scheduled) and (not is_present),
+                'is_makeup': is_present and is_makeup_record(record),
             })
         groups.append({
             'key': slot_key,
@@ -677,14 +685,14 @@ def build_teacher_slot_rows(target_date):
     late_row = []
     for t in teachers:
         is_late = any(r.is_late for (tid, _), r in marks.items() if tid == t.id)
+        is_present_today = any(r.is_present for (tid, _), r in marks.items() if tid == t.id)
         works_today = bool(scheduled_slots_for(t.id, target_date, schedule_map, holidays=holidays))
-        has_record_today = any(tid == t.id for (tid, _) in marks)
+        if not (works_today or is_late or is_present_today):
+            continue
         late_row.append({
             'id': t.id,
             'name': t.label,
             'is_late': is_late,
-            'is_scheduled': works_today,
-            'is_disabled': (not works_today) and (not is_late) and (not has_record_today),
         })
 
     return groups, late_row
@@ -701,6 +709,7 @@ def save_teacher_attendance(target_date, present_by_slot, late_ids, actor_id, ac
       Truyền None để giữ hành vi cũ: ca có ít nhất 1 giáo viên có mặt mới được ghi
       (chỉ dùng cho code gọi cũ — giao diện luôn truyền cờ tường minh, nhờ vậy ca chỉ
       có đúng 1 giáo viên và giáo viên đó nghỉ vẫn được lưu lại thành ngày nghỉ).
+    - Bản ghi điểm danh bù không làm ca thành "có diễn ra": còn tick thì giữ, bỏ tick thì xoá.
     """
     teachers = get_attendance_teachers()
     existing = get_teacher_attendance_map(target_date)
@@ -709,17 +718,20 @@ def save_teacher_attendance(target_date, present_by_slot, late_ids, actor_id, ac
 
     for slot_key, slot_label in get_teacher_attendance_slots(target_date):
         present_ids = present_by_slot.get(slot_key, set())
+        makeup_ids = {t.id for t in teachers if is_makeup_record(existing.get((t.id, slot_label)))}
+        regular_present = present_ids - makeup_ids
         # Ca được ghi nhận khi admin tick "có diễn ra" HOẶC có ít nhất 1 giáo viên
         # được tick có mặt (tick có mặt không bao giờ bị cờ ca xoá mất).
         if active_slot_keys is None:
-            slot_has_data = bool(present_ids)
+            slot_has_data = bool(regular_present)
         else:
-            slot_has_data = (slot_key in active_slot_keys) or bool(present_ids)
+            slot_has_data = (slot_key in active_slot_keys) or bool(regular_present)
 
         for teacher in teachers:
             record = existing.get((teacher.id, slot_label))
 
-            if not slot_has_data:
+            keep_makeup = teacher.id in makeup_ids and teacher.id in present_ids
+            if not slot_has_data and not keep_makeup:
                 if record is not None:
                     db.session.delete(record)
                     changed += 1
@@ -738,6 +750,8 @@ def save_teacher_attendance(target_date, present_by_slot, late_ids, actor_id, ac
             elif record.is_present != is_present or record.is_late != is_late:
                 record.is_present = is_present
                 record.is_late = is_late
+                if not is_present and is_makeup_record(record):
+                    record.note = None
                 record.update_by = actor_id
                 record.updated_at = now
                 changed += 1
@@ -746,10 +760,34 @@ def save_teacher_attendance(target_date, present_by_slot, late_ids, actor_id, ac
     return changed
 
 
+def add_teacher_makeup(teacher_id, target_date, slot_label, actor_id):
+    """Điểm danh bù: ghi có mặt cho MỘT giáo viên ở một ca, không đụng tới người khác.
+
+    Trả về False nếu giáo viên đã được ghi có mặt ca đó.
+    """
+    day_records = TeacherAttendance.query.filter_by(teacher_id=teacher_id, date=target_date).all()
+    record = next((r for r in day_records if r.time_slot == slot_label), None)
+    if record is not None and record.is_present:
+        return False
+    if record is None:
+        db.session.add(TeacherAttendance(
+            teacher_id=teacher_id, date=target_date, time_slot=slot_label, is_present=True,
+            is_late=any(r.is_late for r in day_records),  # đi muộn tính chung cả ngày
+            note=TEACHER_MAKEUP_NOTE, created_by=actor_id, created_at=datetime.utcnow()))
+    else:
+        # Ca đã điểm danh và người này đang bị ghi vắng: chỉ sửa thành có mặt
+        record.is_present = True
+        record.update_by = actor_id
+        record.updated_at = datetime.utcnow()
+    db.session.commit()
+    return True
+
+
 def build_teacher_attendance_stats(start_date, end_date):
     """Thống kê chuyên cần giáo viên theo CA trong khoảng ngày.
 
-    - Một (ngày, ca) được coi là ca có diễn ra nếu đã có bản ghi điểm danh của ca đó.
+    - Một (ngày, ca) được coi là ca có diễn ra nếu đã có bản ghi điểm danh của ca đó
+      (không kể bản ghi điểm danh bù: chỉ cộng ca đi làm cho người được bù).
     - Số ca theo lịch = các ca đã diễn ra MÀ giáo viên có lịch đi làm (xem
       TeacherWorkSchedule). Giáo viên chưa cấu hình lịch => tính tất cả các ca.
     - Số ca đi làm  = số ca được tick có mặt (kể cả ca dạy thay ngoài lịch).
@@ -772,7 +810,7 @@ def build_teacher_attendance_stats(start_date, end_date):
     # Các ca thực sự đã điểm danh, nhóm theo ngày — bỏ qua ngày nghỉ chung
     slots_by_day = {}
     for r in records:
-        if r.date in holidays:
+        if r.date in holidays or is_makeup_record(r):
             continue
         slots_by_day.setdefault(r.date, set()).add(r.time_slot)
 
@@ -783,11 +821,14 @@ def build_teacher_attendance_stats(start_date, end_date):
     per_teacher = {}
     present_slots_by_day = {}  # (teacher_id, date) -> set(ca đã đi làm)
     late_days = {}             # teacher_id -> set(ngày đi làm muộn)
+    makeups = {}               # teacher_id -> [(ngày, ca)] điểm danh bù
     for r in records:
         bucket = per_teacher.setdefault(r.teacher_id, {'present': 0})
         if r.is_present:
             bucket['present'] += 1
             present_slots_by_day.setdefault((r.teacher_id, r.date), set()).add(r.time_slot)
+            if is_makeup_record(r):
+                makeups.setdefault(r.teacher_id, []).append((r.date, r.time_slot))
         if r.is_late:
             late_days.setdefault(r.teacher_id, set()).add(r.date)
 
@@ -839,6 +880,10 @@ def build_teacher_attendance_stats(start_date, end_date):
             'username': teacher.username,
             'role': teacher.role,
             'present_count': bucket['present'],
+            'makeup_texts': [
+                f"{d.strftime('%d/%m')} {slot_short(sl)}"
+                for d, sl in sorted(makeups.get(teacher.id, []), key=lambda x: (x[0], TEACHER_SLOT_ORDER.get(x[1], 99)))
+            ],
             'late_count': len(teacher_late_days),
             'late_days': [{'date': d, 'date_text': d.strftime('%d/%m')} for d in teacher_late_days],
             'absent_count': absent_slots,
@@ -1270,6 +1315,11 @@ def teacher_attendance():
                            weekday_labels=WEEKDAY_LABELS,
                            can_edit_teacher_attendance=can_edit_teacher_attendance,
                            has_teacher_accounts=has_teacher_accounts,
+                           makeup_teachers=get_attendance_teachers(),
+                           makeup_slots=[
+                               {'key': key, 'parts': label.split(': '),
+                                'day_only': next(iter(DAY_ONLY_TIME_SLOTS.get(label, [])), None)}
+                               for key, label in TEACHER_ATTENDANCE_SLOTS],
                            stats=stats,
                            total_marked_slots=total_marked_slots,
                            total_marked_days=total_marked_days,
@@ -1312,6 +1362,33 @@ def save_teacher_attendance_route():
                             active_slot_keys=active_slot_keys)
     flash(f"Đã lưu điểm danh giáo viên ngày {target_date.strftime('%d/%m/%Y')}.", 'success')
     return redirect_back('teacher_attendance', date=target_date.strftime('%Y-%m-%d'))
+
+
+@app.route('/teacher_attendance/makeup', methods=['POST'])
+@login_required
+def add_teacher_makeup_route():
+    if current_user.role != 'admin':
+        flash('Bạn chỉ có quyền xem điểm danh giáo viên, không được cập nhật.', 'danger')
+        abort(403)
+
+    teacher = next((t for t in get_attendance_teachers()
+                    if str(t.id) == request.form.get('teacher_id', '')), None)
+    try:
+        target_date = datetime.strptime(request.form.get('makeup_date', ''), '%Y-%m-%d').date()
+    except ValueError:
+        target_date = None
+    slot_label = dict(get_teacher_attendance_slots(target_date)).get(request.form.get('slot_key')) if target_date else None
+    if teacher is None or slot_label is None:
+        flash('Chưa lưu điểm danh bù: hãy chọn đủ giáo viên, ngày và ca có mở trong ngày đó.', 'danger')
+        return redirect_back('teacher_attendance')
+
+    where = f"{teacher.label} - {TEACHER_SLOT_SHORT_NAMES[slot_label]} ngày {target_date.strftime('%d/%m/%Y')}"
+    if add_teacher_makeup(teacher.id, target_date, slot_label, current_user.id):
+        flash(f'Đã điểm danh bù: {where}.', 'success')
+    else:
+        flash(f'Không cần bù, đã có mặt từ trước: {where}.', 'info')
+    # Mở đúng ngày vừa bù để thấy kết quả
+    return redirect(url_for('teacher_attendance', date=target_date.strftime('%Y-%m-%d')))
 
 
 # ---------------------------------------------------------------------------
