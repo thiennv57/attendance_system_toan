@@ -7,11 +7,11 @@
         <form method="POST" action="{{ url_for('login') }}">
             <div class="mb-3"> {# mb-3 tạo khoảng cách dưới cho mỗi form-group #}
                 <label for="username" class="form-label">Username:</label> {# form-label cho label #}
-                <input type="text" id="username" name="username" class="form-control" required> {# form-control cho input #}
+                <input type="text" id="username" name="username" class="form-control" autocapitalize="none" autocorrect="off" autocomplete="username" required> {# form-control cho input #}
             </div>
             <div class="mb-3">
                 <label for="password" class="form-label">Password:</label>
-                <input type="password" id="password" name="password" class="form-control" required>
+                <input type="password" id="password" name="password" class="form-control" autocomplete="current-password" required>
             </div>
             <div class="mb-3 form-check">
                 <input type="checkbox" id="remember" name="remember" class="form-check-input">

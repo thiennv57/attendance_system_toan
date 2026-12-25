@@ -9,7 +9,7 @@
         <div class="card-body">
             <form method="GET" action="{{ url_for('comment_management') }}" class="row g-3 align-items-end">
                 <div class="col-md-4">
-                    <label for="search_query" class="form-label">Tìm kiếm theo Tên/ID Excel:</label>
+                    <label for="search_query" class="form-label">Tìm kiếm theo họ tên:</label>
                     <input type="text" id="search_query" name="search_query" class="form-control" value="{{ search_query or '' }}">
                 </div>
                 <div class="col-md-3">

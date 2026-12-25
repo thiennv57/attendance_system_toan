@@ -59,7 +59,7 @@
             {% if selected_student_obj %}
             <div class="mt-3">
                 <label class="form-label">Học sinh đã chọn:</label>
-                <span class="badge bg-info text-dark me-2">{{ selected_student_obj.name }} (ID: {{ selected_student_obj.excel_student_id or selected_student_obj.id }})</span>
+                <span class="badge bg-info text-dark me-2">{{ selected_student_obj.name }} - {{ selected_student_obj.grade }}</span>
                 <a href="{{ url_for('attendance_history', start_date=start_date, end_date=end_date, time_slot=time_slot, grade_filter=grade_filter, recorded_by_filter=recorded_by_filter) }}" class="btn btn-outline-secondary btn-sm">Xóa bộ lọc học sinh</a>
             </div>
             {% endif %}

@@ -85,6 +85,29 @@ TEST_ATTEMPT_LABELS = {
 }
 
 
+def fold_search_text(text):
+    """Đưa về chữ thường, không dấu (kể cả đ -> d), gộp khoảng trắng để so khớp tìm kiếm."""
+    folded = remove_diacritics(text or '').replace('đ', 'd')
+    return ' '.join(folded.split())
+
+
+def student_search_filter(query_text):
+    """Điều kiện lọc học sinh: chuỗi nằm ở bất kỳ đâu trong họ tên, hoặc trong mã học sinh.
+
+    So khớp bằng Python vì SQLite không bỏ dấu được, còn cột normalized_name lưu
+    không nhất quán (nhập từ Excel thì không dấu, thêm trên web thì vẫn còn dấu).
+    """
+    name_part = fold_search_text(query_text)
+    code_part = (query_text or '').strip().lower()
+    matched_ids = [
+        student_id
+        for student_id, name, code in db.session.query(Student.id, Student.name, Student.excel_student_id)
+        if (name_part and name_part in fold_search_text(name))
+        or (code_part and code_part in (code or '').lower())
+    ]
+    return Student.id.in_(matched_ids)
+
+
 def build_current_url():
     query_string = request.query_string.decode('utf-8')
     if query_string:
@@ -948,17 +971,24 @@ login_manager.login_view = 'login'
 def load_user(user_id):
     return db.session.get(User, int(user_id))
 
+def redirect_home():
+    """Màn hình đầu tiên sau khi vào trang: Điểm danh (vai trò khác không có quyền thì về trang chủ)."""
+    if current_user.role in ['admin', 'giaovien']:
+        return redirect(url_for('take_attendance'))
+    return redirect(url_for('dashboard'))
+
+
 # Main routes
 @app.route('/')
 def index():
     if current_user.is_authenticated:
-        return redirect(url_for('dashboard'))
+        return redirect_home()
     return redirect(url_for('login'))
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     if current_user.is_authenticated:
-        return redirect(url_for('dashboard'))
+        return redirect_home()
 
     if request.method == 'POST':
         username = request.form['username']
@@ -968,7 +998,7 @@ def login():
         if user and check_password_hash(user.password, password):
             remember = request.form.get('remember') == 'on'
             login_user(user, remember=remember, duration=app.config['REMEMBER_COOKIE_DURATION'])
-            return redirect(url_for('dashboard'))
+            return redirect_home()
         flash('Invalid username or password', 'danger')
     return render_template('login.html')
 
@@ -1706,13 +1736,7 @@ def students():
 
     # Apply search filter
     if search_query:
-        query = query.filter(
-            or_(
-                Student.name.ilike(f'%{search_query}'),
-                Student.normalized_name.ilike(f'%{remove_diacritics(search_query)}'),
-                Student.excel_student_id.ilike(f'%{search_query}%')
-            )
-        )
+        query = query.filter(student_search_filter(search_query))
 
     # Apply grade filter
     if grade_filter:
@@ -1909,12 +1933,7 @@ def tuition_management():
 
     # Apply search query filter
     if search_query:
-        students_query = students_query.filter(
-            or_(
-                Student.name.ilike(f'%{search_query}%'),
-                Student.normalized_name.ilike(f'%{remove_diacritics(search_query)}%')
-            )
-        )
+        students_query = students_query.filter(student_search_filter(search_query))
 
     # Apply grade filter
     if grade_filter != 'all':
@@ -2353,8 +2372,6 @@ def take_attendance():
     available_users = get_teacher_users()
     # selected_grade = request.args.get('grade', '') # Removed grade filter
     search_query = request.args.get('search_query', '') # Truyền search_query vào template
-    # Normalize the search query for diacritic-insensitive comparison
-    normalized_search_query = remove_diacritics(search_query) if search_query else ''
 
     students_to_display = []
     search_results = []
@@ -2603,11 +2620,7 @@ def take_attendance():
             # Search for students whose names match the normalized search query
             # and are not already in the main display list
             search_results = db.session.query(Student).filter(
-                or_(
-                    Student.name.ilike(f'%{search_query}'),
-                    Student.normalized_name.ilike(f'%{normalized_search_query}'),
-                    Student.excel_student_id.ilike(f'%{search_query}%')
-                ),
+                student_search_filter(search_query),
                 ~Student.id.in_(all_student_ids_for_display) # Exclude students already being displayed
             ).all()
 
@@ -2662,10 +2675,7 @@ def api_search_students():
     if not q:
         return jsonify([])
 
-    normalized_q = remove_diacritics(q).lower()
-    all_students = db.session.query(Student).all()
-    matched = [s for s in all_students if normalized_q in remove_diacritics(s.name).lower()
-               or (s.excel_student_id and q.lower() in s.excel_student_id.lower())]
+    matched = db.session.query(Student).filter(student_search_filter(q)).all()
 
     # Lấy danh sách id đã có record trong ca này
     already_ids = set()
@@ -2682,7 +2692,6 @@ def api_search_students():
             'id': s.id,
             'name': s.name,
             'grade': s.grade or '',
-            'excel_id': s.excel_student_id or '',
             'already_added': s.id in already_ids,
         }
         for s in matched[:30]
@@ -2788,11 +2797,7 @@ def add_unscheduled_student_to_attendance():
 
     elif search_query:
         search_results = db.session.query(Student).filter(
-            or_(
-                Student.name.ilike(f'%{search_query}%'),
-                Student.normalized_name.ilike(f'%{remove_diacritics(search_query)}%'),
-                Student.excel_student_id.ilike(f'%{search_query}%')
-            )
+            student_search_filter(search_query)
         ).order_by(func.cast(func.replace(Student.grade, 'Lớp ', ''), db.Integer))
 
         # Lọc theo khối lớp nếu được chọn
@@ -2866,12 +2871,8 @@ def attendance_history():
     selected_student_obj = None
 
     if student_search_query:
-        normalized_query = remove_diacritics(student_search_query)
-        all_students = db.session.query(Student).all()
-        student_search_results = [
-            student for student in all_students
-            if normalized_query.lower() in remove_diacritics(student.name).lower()
-        ]
+        student_search_results = db.session.query(Student).filter(
+            student_search_filter(student_search_query)).all()
 
     if selected_student_id:
         selected_student_obj = db.session.query(Student).get(selected_student_id)
@@ -3159,10 +3160,7 @@ def export_student_csv():
     students_query = db.session.query(Student)
 
     if search_query:
-        students_query = students_query.filter(
-            (Student.name.ilike(f'%{search_query}%')) |
-            (Student.excel_student_id.ilike(f'%{search_query}%'))
-        )
+        students_query = students_query.filter(student_search_filter(search_query))
 
     if grade_filter:
         students_query = students_query.filter(Student.grade == grade_filter)
@@ -3223,8 +3221,6 @@ def student_lookup():
     attendance_records_for_display = [] # Use a different name to avoid confusion with raw records
 
     if search_query:
-        normalized_search_query = remove_diacritics(search_query).lower()
-
         # Check if search_query is purely numeric
         if search_query.isdigit():
             student_search_results = db.session.query(Student).filter(
@@ -3235,13 +3231,7 @@ def student_lookup():
             ).all()
         else:
             student_search_results = db.session.query(Student).filter(
-                or_(
-                    Student.name.ilike(f'%{search_query}%'),
-                    Student.normalized_name.ilike(f'%{normalized_search_query}%'),
-                    Student.excel_student_id.ilike(f'%{search_query}%'),
-                    cast(Student.id, String).ilike(f'%{search_query}%')
-                )
-            ).all()
+                student_search_filter(search_query)).all()
 
     if selected_student_id:
         selected_student = db.session.query(Student).get(selected_student_id)
@@ -3359,12 +3349,7 @@ def manage_assignments():
     students_query = Student.query
 
     if search_query:
-        students_query = students_query.filter(
-            or_(
-                Student.name.ilike(f'%{search_query}%'),
-                Student.normalized_name.ilike(f'%{remove_diacritics(search_query)}%')
-            )
-        )
+        students_query = students_query.filter(student_search_filter(search_query))
 
     if grade_filter:
         # Filter by grade, extracting the numeric part from the stored string
@@ -3508,10 +3493,7 @@ def comment_management():
         students_query = students_query.filter(Student.id.in_(assigned_student_ids))
 
     if search_query:
-        students_query = students_query.filter(or_(
-            Student.name.ilike(f'%{search_query}%'),
-            Student.excel_student_id.ilike(f'%{search_query}%')
-        ))
+        students_query = students_query.filter(student_search_filter(search_query))
 
     if grade_filter:
         students_query = students_query.filter_by(grade=grade_filter)
@@ -3708,7 +3690,11 @@ def test_management():
 
     exams_query = TestExam.query
     if search_query:
-        exams_query = exams_query.filter(TestExam.title.ilike(f'%{search_query}%'))
+        title_part = fold_search_text(search_query)
+        exams_query = exams_query.filter(TestExam.id.in_([
+            exam_id for exam_id, title in db.session.query(TestExam.id, TestExam.title)
+            if title_part and title_part in fold_search_text(title)
+        ]))
     if grade_filter:
         exams_query = exams_query.filter(TestExam.grade == grade_filter)
 

@@ -1,24 +1,26 @@
 {% extends "base.html" %}
 
+{% block body_class %}page-attendance{% if selected_slot %} has-savebar{% endif %}{% endblock %}
+
 {% block content %}
 <style>
 .att-filter-card .card-body { padding: 0.75rem; }
-#makeup_results .table { font-size: 0.85rem; }
 </style>
 
 <div class="take-attendance-container mt-3">
-    <h4 class="mb-3 fw-bold">Điểm danh</h4>
+    <h4 class="mb-3 fw-bold m-hide">Điểm danh</h4>
 
     <div class="card mb-3 shadow-sm att-filter-card">
         <div class="card-body">
-            <form method="GET" action="{{ url_for('take_attendance') }}" class="row g-2 align-items-end">
-                <div class="col-12 col-sm-6 col-md-3">
+            <form method="GET" action="{{ url_for('take_attendance') }}" class="row g-2 align-items-end" data-attendance-filter>
+                <div class="col-12 col-sm-6 col-md-4 col-lg-2 att-f-date">
                     <label for="date" class="form-label mb-1 small fw-semibold">Ngày:</label>
-                    <input type="date" id="date" name="date" value="{{ date }}" class="form-control form-control-sm">
+                    <input type="date" id="date" name="date" value="{{ date }}" class="form-control form-control-sm" required>
+                    <div class="m-only date-text" aria-hidden="true"><span id="dateWeekday"></span><span id="dateText">{{ date.split('-') | reverse | join('/') }}</span></div>
                 </div>
-                <div class="col-12 col-sm-6 col-md-3">
-                    <label for="slot" class="form-label mb-1 small fw-semibold">Ca học:</label>
-                    <select id="slot" name="slot" class="form-select form-select-sm">
+                <div class="col-12 col-sm-6 col-md-12 col-lg-5 order-md-last order-lg-0 att-f-slot">
+                    <div class="form-label mb-1 small fw-semibold" id="slotLabel">Ca học:</div>
+                    <select id="slot" name="slot" class="d-none" aria-hidden="true" tabindex="-1">
                         <option value="">Chọn ca học</option>
                         {% for slot in slot_options %}
                         <option value="{{ slot.value }}"
@@ -26,11 +28,22 @@
                                 {% if selected_slot == slot.value %}selected{% endif %}>{{ slot.label }}</option>
                         {% endfor %}
                     </select>
+                    <div>
+                        <div class="slot-chips" role="group" aria-labelledby="slotLabel">
+                            {% for slot in slot_options %}
+                            <button type="button" class="slot-chip" data-slot="{{ slot.value }}"{% if slot.day_only %} data-day-only="{{ slot.day_only }}"{% endif %}>
+                                {% set parts = slot.label.split(': ') %}
+                                <span class="slot-chip__name">{{ parts[0] }}</span>
+                                <span class="slot-chip__time">{{ parts[1:] | join(': ') | replace(' ', '') }}</span>
+                            </button>
+                            {% endfor %}
+                        </div>
+                    </div>
                 </div>
-                <div class="col-12 col-sm-6 col-md-3">
+                <div class="col-12 col-sm-6 col-md-5 col-lg-3 att-f-recorder">
                     <label for="recorded_by_filter" class="form-label mb-1 small fw-semibold">Người điểm danh:</label>
-                    <select id="recorded_by_filter" name="recorded_by_filter" class="form-select form-select-sm">
-                        <option value="">Tất cả</option>
+                    <select id="recorded_by_filter" name="recorded_by_filter" class="form-select form-select-sm{% if recorded_by_filter %} is-filtering{% endif %}">
+                        <option value="">Tất cả giáo viên</option>
                         {% for user in available_users %}
                         <option value="{{ user.id }}" {% if recorded_by_filter|string == user.id|string %}selected{% endif %}>
                             {{ user.label }}
@@ -38,7 +51,7 @@
                         {% endfor %}
                     </select>
                 </div>
-                <div class="col-12 col-sm-6 col-md-3">
+                <div class="col-12 col-sm-6 col-md-3 col-lg-2 att-f-submit m-hide">
                     <button type="submit" class="btn btn-primary btn-sm w-100">Tải danh sách</button>
                 </div>
             </form>
@@ -46,31 +59,33 @@
     </div>
 
     {% if recorded_by_filter and selected_slot and date %}
-    <div class="alert alert-info py-2 small">
+    <div class="alert alert-info py-2 small m-hide">
         Đang hiển thị những học sinh trong ca này do người điểm danh được chọn ghi nhận.
     </div>
     {% endif %}
 
-    {% if students or search_results %}
-    <form method="POST" action="{{ url_for('take_attendance') }}" class="attendance-form mb-2">
+    {% if selected_slot %}
+    <form method="POST" action="{{ url_for('take_attendance') }}" class="attendance-form mb-2" autocomplete="off"
+          data-attendance="student" data-draft-key="{{ current_user.id }}:student:{{ date }}:{{ selected_slot }}:{{ recorded_by_filter }}">
         <input type="hidden" name="date" value="{{ date }}">
         <input type="hidden" name="time_slot" value="{{ selected_slot }}">
         <input type="hidden" name="return_to" value="{{ current_url }}">
         <input type="hidden" name="present_student_ids" id="present_student_ids" value="">
         <input type="hidden" name="visible_student_ids" id="visible_student_ids" value="">
 
-        <h4 class="mb-2">Học sinh cho ngày {{ date }} - {{ selected_slot }}</h4>
+        <h4 class="mb-2 att-title">{{ date.split('-') | reverse | join('/') }} · {{ selected_slot | replace(' -', '-') | replace('- ', '-') }}</h4>
 
         {% if current_user.role == 'admin' %}
-        <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+        <div class="d-flex flex-wrap gap-2 align-items-center mb-3" id="slotStats"
+             data-registered="{{ slot_registered_count }}" data-present="{{ slot_present_count }}" data-makeup="{{ slot_makeup_count }}">
             <span class="badge bg-primary">
                 <i class="fas fa-user-group me-1"></i>Đăng ký: {{ slot_registered_count }}
             </span>
             <span class="badge bg-success">
-                <i class="fas fa-user-check me-1"></i>Có mặt: {{ slot_present_count }}{% if slot_makeup_count %} (Đi bù {{ slot_makeup_count }}){% endif %}
+                <i class="fas fa-user-check me-1"></i>Có mặt: <span id="statPresent">{{ slot_present_count }}{% if slot_makeup_count %} (Đi bù {{ slot_makeup_count }}){% endif %}</span>
             </span>
             <span class="badge bg-danger">
-                <i class="fas fa-user-xmark me-1"></i>Vắng: {{ slot_absent_count }}
+                <i class="fas fa-user-xmark me-1"></i>Vắng: <span id="statAbsent">{{ slot_absent_count }}</span>
             </span>
         </div>
         {% endif %}
@@ -86,8 +101,17 @@
         </div>
         {% endif %}
 
-        <div class="table-responsive mb-3">
-            <table class="table table-striped table-hover">
+        <div id="draftNotice" class="alert alert-warning py-2 small" hidden>
+            Đã khôi phục các thay đổi chưa lưu lần trước.
+            <button type="button" id="draftDiscard" class="btn btn-link btn-sm p-0 align-baseline">Bỏ các thay đổi này</button>
+        </div>
+
+        <div class="m-only name-filter">
+            <input type="search" id="nameFilter" class="form-control" placeholder="Lọc nhanh theo tên…" aria-label="Lọc nhanh theo tên" enterkeyhint="done">
+        </div>
+
+        <div class="table-responsive mb-3 att-table-wrap">
+            <table class="table table-striped table-hover att-table">
                 <thead>
                     <tr>
                         <th>STT</th>
@@ -99,205 +123,78 @@
                 </thead>
                 <tbody id="student-attendance-list">
                     {% for student in students %}
-                    <tr>
-                        <td>{{ loop.index }}</td>
-                        <td>
+                    {% set info = existing_attendance.get(student.id, {}) %}
+                    {% set is_scheduled = student.id in scheduled_student_ids %}
+                    <tr class="att-row{% if info.get('is_checked') %} is-on{% endif %}{% if info.get('is_locked') %} is-locked{% endif %}"
+                        data-name="{{ student.name }}" data-scheduled="{{ 1 if is_scheduled else 0 }}">
+                        <td class="att-stt">{{ loop.index }}</td>
+                        <td class="att-name">
                             {{ student.name }}
-                            {% if student.id not in scheduled_student_ids %}
+                            {% if not is_scheduled %}
                             <span class="badge bg-warning text-dark ms-1">Học bù</span>
                             {% endif %}
                         </td>
-                        <td>{{ student.grade }}</td>
-                        <td>
+                        <td class="att-grade">{{ student.grade }}</td>
+                        <td class="att-check">
                             <div class="form-check">
-                                <input class="form-check-input attendance-checkbox" type="checkbox" id="present_{{ student.id }}" value="present" data-student-id="{{ student.id }}" {% if existing_attendance.get(student.id, {}).get('is_checked') %}checked{% endif %} {% if existing_attendance.get(student.id, {}).get('is_locked') %}disabled{% endif %}>
-                                <label class="form-check-label" for="present_{{ student.id }}"></label>
+                                <input class="form-check-input attendance-checkbox" type="checkbox" id="present_{{ student.id }}" value="present" data-student-id="{{ student.id }}" {% if info.get('is_checked') %}checked{% endif %} {% if info.get('is_locked') %}disabled{% endif %}>
+                                <label class="form-check-label" for="present_{{ student.id }}"><span class="visually-hidden">{{ student.name }} có mặt</span></label>
                             </div>
                         </td>
-                        <td class="small text-muted">
-                            {% set rec = existing_attendance.get(student.id, {}).get('recorded_by', '') %}
+                        <td class="small text-muted att-rec">
+                            {% set rec = info.get('recorded_by', '') %}
                             {% if rec %}
-                            <span class="badge bg-{{ recorder_colors.get(rec, 'secondary') }}">{{ rec }}</span>
-                            {% else %}-{% endif %}
+                            <span class="badge bg-{{ recorder_colors.get(rec, 'secondary') }}">{% if info.get('is_locked') %}<i class="fas fa-lock me-1" title="Người khác đã điểm danh"></i>{% endif %}{{ rec }}</span>
+                            {% else %}<span class="m-hide">-</span>{% endif %}
                         </td>
                     </tr>
+                    {% else %}
+                    <tr id="emptyRow"><td colspan="5" class="text-center text-muted py-4">Chưa có học sinh nào trong ca này.</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
-        <button type="submit" class="btn btn-success">Lưu điểm danh</button>
+        <div class="savebar">
+            <div class="savebar__info" aria-live="polite">
+                <div class="savebar__count" id="saveCount"></div>
+                <div class="savebar__status" id="saveStatus" data-idle="Không có thay đổi"></div>
+            </div>
+            <button type="submit" id="saveButton" class="btn btn-success">Lưu điểm danh</button>
+        </div>
     </form>
+
+    <template id="attRowTemplate">
+        <tr class="att-row is-on" data-scheduled="0">
+            <td class="att-stt"></td>
+            <td class="att-name"><span class="js-name"></span> <span class="badge bg-warning text-dark ms-1">Học bù</span></td>
+            <td class="att-grade"></td>
+            <td class="att-check">
+                <div class="form-check">
+                    <input class="form-check-input attendance-checkbox" type="checkbox" value="present" checked>
+                    <label class="form-check-label"><span class="visually-hidden js-label"></span></label>
+                </div>
+            </td>
+            <td class="small text-muted att-rec"><span class="m-hide">-</span></td>
+        </tr>
+    </template>
 
     {% else %}
     <p class="alert alert-info">Chọn ngày và ca học để tải danh sách học sinh.</p>
     {% endif %}
 
+    {% if selected_slot %}
     <div class="card mt-3 shadow-sm">
         <div class="card-header fw-semibold">Thêm học sinh học bù</div>
         <div class="card-body py-2">
             <div class="input-group mb-2">
-                <input type="text" id="makeup_search" placeholder="Tên hoặc mã số học sinh..." class="form-control" autocomplete="off">
+                <input type="text" id="makeup_search" placeholder="Họ tên học sinh..." class="form-control" autocomplete="off" enterkeyhint="search">
                 <button type="button" id="btn_makeup_search" class="btn btn-secondary">Tìm</button>
             </div>
             <div id="makeup_results"></div>
         </div>
     </div>
+    {% endif %}
 </div>
 
-<script>
-(function () {
-    const attendanceForm = document.querySelector('.attendance-form');
-    const presentStudentIdsInput = document.getElementById('present_student_ids');
-    const visibleStudentIdsInput = document.getElementById('visible_student_ids');
-    const searchInput = document.getElementById('makeup_search');
-    const btnSearch = document.getElementById('btn_makeup_search');
-    const resultsDiv = document.getElementById('makeup_results');
-
-    if (attendanceForm && presentStudentIdsInput && visibleStudentIdsInput) {
-        attendanceForm.addEventListener('submit', function () {
-            const checkedStudentIds = Array.from(
-                attendanceForm.querySelectorAll('.attendance-checkbox:checked:not(:disabled)')
-            ).map((checkbox) => checkbox.dataset.studentId).filter(Boolean);
-            const visibleStudentIds = Array.from(
-                attendanceForm.querySelectorAll('.attendance-checkbox')
-            ).map((checkbox) => checkbox.dataset.studentId).filter(Boolean);
-
-            presentStudentIdsInput.value = checkedStudentIds.join(',');
-            visibleStudentIdsInput.value = visibleStudentIds.join(',');
-        });
-    }
-
-    function getDateSlot() {
-        return { date: '{{ date }}', time_slot: '{{ selected_slot }}' };
-    }
-
-    function doSearch() {
-        const q = searchInput.value.trim();
-        if (!q) return;
-        const { date, time_slot } = getDateSlot();
-        const url = `/api/search_students?q=${encodeURIComponent(q)}&date=${encodeURIComponent(date)}&time_slot=${encodeURIComponent(time_slot)}`;
-        fetch(url)
-            .then(r => r.json())
-            .then(data => renderResults(data))
-            .catch(() => { resultsDiv.innerHTML = '<p class="text-danger">Lỗi tìm kiếm.</p>'; });
-    }
-
-    function renderResults(students) {
-        if (!students.length) {
-            resultsDiv.innerHTML = '<p class="text-muted small mt-2">Không tìm thấy học sinh nào.</p>';
-            return;
-        }
-
-        const rows = students.map(s => `
-            <tr id="makeup_row_${s.id}">
-                <td>${s.excel_id || s.id}</td>
-                <td>${s.name}</td>
-                <td>${s.grade}</td>
-                <td>
-                    ${s.already_added
-                        ? '<span class="badge bg-success">Đã có mặt</span>'
-                        : `<button class="btn btn-primary btn-sm" onclick="addStudent(${s.id}, '${s.name.replace(/'/g, "\\'")}')">Thêm</button>`
-                    }
-                </td>
-            </tr>`).join('');
-
-        resultsDiv.innerHTML = `
-            <div class="table-responsive mt-2">
-                <table class="table table-sm table-hover">
-                    <thead><tr><th>Mã HS</th><th>Tên</th><th>Khối</th><th></th></tr></thead>
-                    <tbody>${rows}</tbody>
-                </table>
-            </div>`;
-    }
-
-    window.addStudent = function(studentId, studentName) {
-        const { date, time_slot } = getDateSlot();
-        if (!date || !time_slot) {
-            alert('Vui lòng chọn ngày và ca học trước.');
-            return;
-        }
-
-        fetch('/api/add_makeup_student', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ student_id: studentId, date: date, time_slot: time_slot })
-        })
-        .then(r => r.json())
-        .then(data => {
-            if (data.ok) {
-                const list = document.getElementById('student-attendance-list');
-                if (list) {
-                    const rowCount = list.querySelectorAll('tr').length + 1;
-                    const newRow = document.createElement('tr');
-                    newRow.id = `att_row_${studentId}`;
-                    newRow.innerHTML = `
-                        <td>${rowCount}</td>
-                        <td>${studentName} <span class="badge bg-warning text-dark ms-1">Học bù</span></td>
-                        <td>${data.student.grade}</td>
-                        <td>
-                            <div class="form-check">
-                                <input class="form-check-input attendance-checkbox" type="checkbox" id="present_${studentId}" value="present" data-student-id="${studentId}" checked>
-                                <label class="form-check-label" for="present_${studentId}"></label>
-                            </div>
-                        </td>
-                        <td class="small text-muted">-</td>`;
-                    list.appendChild(newRow);
-                }
-
-                const btn = document.querySelector(`#makeup_row_${studentId} button`);
-                if (btn) btn.closest('td').innerHTML = '<span class="badge bg-success">Đã thêm</span>';
-            } else {
-                alert(data.msg || 'Không thể thêm học sinh.');
-            }
-        })
-        .catch(() => alert('Lỗi kết nối.'));
-    };
-
-    btnSearch.addEventListener('click', doSearch);
-    searchInput.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            doSearch();
-        }
-    });
-})();
-</script>
-<script>
-// Ẩn/hiện ca học theo ngày được chọn: ca có data-day-only chỉ hiện đúng thứ đó.
-// Quy ước day-only: 2 = Thứ Hai ... 7 = Thứ Bảy (trùng Schedule.day_of_week).
-(function () {
-    var dateInput = document.getElementById('date');
-    var slotSelect = document.getElementById('slot');
-    if (!dateInput || !slotSelect) { return; }
-
-    function scheduleDayOf(value) {
-        if (!value) { return null; }
-        var parts = value.split('-');
-        if (parts.length !== 3) { return null; }
-        var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-        if (isNaN(d.getTime())) { return null; }
-        var jsDay = d.getDay();            // 0 = Chủ Nhật ... 6 = Thứ Bảy
-        return jsDay === 0 ? null : jsDay + 1;   // -> 2..7
-    }
-
-    function syncSlotOptions() {
-        var day = scheduleDayOf(dateInput.value);
-        var clearedSelection = false;
-        Array.prototype.forEach.call(slotSelect.options, function (opt) {
-            var dayOnly = opt.getAttribute('data-day-only');
-            if (!dayOnly) { return; }
-            var visible = (day !== null && String(day) === dayOnly);
-            opt.hidden = !visible;
-            opt.disabled = !visible;
-            opt.style.display = visible ? '' : 'none';
-            if (!visible && opt.selected) { clearedSelection = true; }
-        });
-        if (clearedSelection) { slotSelect.value = ''; }
-    }
-
-    dateInput.addEventListener('change', syncSlotOptions);
-    dateInput.addEventListener('input', syncSlotOptions);
-    syncSlotOptions();
-})();
-</script>
+<script src="{{ url_for('static', filename='js/attendance.js') }}?v={{ asset_v }}" defer></script>
 {% endblock %}

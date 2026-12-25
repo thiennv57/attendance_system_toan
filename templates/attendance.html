@@ -88,8 +88,8 @@
             <input type="hidden" name="date" value="{{ date }}">
             <input type="hidden" name="slot" value="{{ selected_slot }}">
             <div class="col-md-8">
-                <label for="search_query" class="form-label">Tìm kiếm học sinh (Tên hoặc Mã số):</label>
-                <input type="text" id="search_query" name="search_query" placeholder="Nhập tên hoặc mã số học sinh" value="{{ search_query if search_query else '' }}" class="form-control">
+                <label for="search_query" class="form-label">Tìm kiếm học sinh:</label>
+                <input type="text" id="search_query" name="search_query" placeholder="Nhập họ tên học sinh" value="{{ search_query if search_query else '' }}" class="form-control">
             </div>
             <div class="col-md-4">
                 <button type="submit" class="btn btn-secondary w-100">Tìm kiếm</button>

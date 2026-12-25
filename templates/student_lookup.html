@@ -10,8 +10,8 @@
         <div class="card-body">
             <form method="GET" action="{{ url_for('student_lookup') }}" class="row g-3 align-items-end">
                 <div class="col-md-4">
-                    <label for="search_query" class="form-label">Tìm kiếm học sinh (Tên hoặc Mã số):</label>
-                    <input type="text" id="search_query" name="search_query" value="{{ search_query or '' }}" placeholder="Nhập tên hoặc mã số học sinh" class="form-control">
+                    <label for="search_query" class="form-label">Tìm kiếm học sinh:</label>
+                    <input type="text" id="search_query" name="search_query" value="{{ search_query or '' }}" placeholder="Nhập họ tên học sinh" class="form-control">
                 </div>
                 <div class="col-md-2 d-flex align-items-end">
                     <button type="submit" class="btn btn-custom w-100">Tìm kiếm</button>
@@ -28,20 +28,16 @@
                 <table class="table table-striped table-hover">
                     <thead>
                         <tr>
-                            <th>Mã số học sinh</th>
                             <th>Tên</th>
                             <th>Lớp</th>
-                            <th>Trường</th>
                             <th>Hành động</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for student in student_search_results %}
                         <tr>
-                            <td>{{ student.excel_student_id or student.id }}</td>
                             <td>{{ student.name }}</td>
                             <td>{{ student.grade }}</td>
-                            <td>{{ student.school }}</td>
                             <td>
                                 <a href="{{ url_for('student_lookup', selected_student_id=student.id, month_filter=month_filter, year_filter=year_filter) }}" class="btn btn-custom btn-sm">Xem điểm danh</a>
                             </td>

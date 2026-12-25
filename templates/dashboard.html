@@ -31,20 +31,32 @@
                 <input type="hidden" name="date" value="{{ teacher_quick_date }}">
                 <input type="hidden" name="return_to" value="{{ current_url }}">
                 <div class="table-responsive">
-                    <table class="table table-bordered align-middle mb-2">
+                    <table class="ta-table table table-bordered align-middle mb-2">
                         <tbody>
                             {% for group in teacher_quick_groups %}
                             <tr>
-                                <td colspan="2" class="bg-light fw-bold small text-uppercase">{{ group.label }}</td>
+                                <td colspan="2" class="bg-light">
+                                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                        <span class="fw-bold small text-uppercase">{{ group.label }}</span>
+                                        {# Bắt buộc gửi active_slots: thiếu cờ này, ca không ai có mặt sẽ bị xoá bản ghi khi lưu #}
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" name="active_slots"
+                                                   value="{{ group.key }}" id="dash_active_{{ group.key }}"
+                                                   {% if group.is_active %}checked{% endif %}
+                                                   {% if not can_edit_teacher_attendance %}disabled{% endif %}>
+                                            <label class="form-check-label small" for="dash_active_{{ group.key }}">Ca này có diễn ra</label>
+                                        </div>
+                                    </div>
+                                </td>
                             </tr>
                             <tr>
                                 <th class="table-success text-nowrap align-middle" style="width: 210px;">
                                     <i class="fas fa-user-check me-1 text-success"></i>Giáo viên có mặt
                                 </th>
                                 <td>
-                                    <div class="d-flex flex-wrap gap-3">
+                                    <div class="d-flex flex-wrap gap-3 ta-chips">
                                         {% for t in group.teachers %}
-                                        <div class="form-check">
+                                        <div class="form-check ta-chip">
                                             <input class="form-check-input" type="checkbox" name="present_{{ group.key }}"
                                                    value="{{ t.id }}" id="dash_{{ group.key }}_present_{{ t.id }}"
                                                    {% if t.is_present %}checked{% endif %}
@@ -64,9 +76,9 @@
                                     <i class="fas fa-clock me-1 text-warning"></i>Giáo viên đi làm muộn
                                 </th>
                                 <td>
-                                    <div class="d-flex flex-wrap gap-3">
+                                    <div class="d-flex flex-wrap gap-3 ta-chips">
                                         {% for t in teacher_quick_late_row %}
-                                        <div class="form-check">
+                                        <div class="form-check ta-chip ta-chip--late">
                                             <input class="form-check-input" type="checkbox" name="late_teacher_ids"
                                                    value="{{ t.id }}" id="dash_late_{{ t.id }}"
                                                    {% if t.is_late %}checked{% endif %}
@@ -81,6 +93,10 @@
                     </table>
                 </div>
                 {% if can_edit_teacher_attendance %}
+                <p class="text-muted small mb-2">
+                    Tắt <strong>"Ca này có diễn ra"</strong> nếu hôm đó không có ca: bản ghi của ca sẽ bị xoá.
+                    Ca có diễn ra mà giáo viên có lịch không được tick có mặt sẽ tính là <strong>nghỉ</strong>.
+                </p>
                 <button type="submit" class="btn btn-success">
                     <i class="fas fa-floppy-disk me-2"></i>Lưu thông tin
                 </button>
